@@ -109,6 +109,38 @@
 .punch-fx .spikes { fill: currentColor; transform-box: view-box; transform-origin: 58px 44px; animation: punch-spikes 620ms cubic-bezier(.2, 1.3, .3, 1) both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
 .punch-fx.punch-fly { z-index: 5; width: 116px; height: 116px; margin: -62px 0 0 -58px; color: #fbfdf3; animation: punch-fly 380ms cubic-bezier(.33, .02, .63, 1) both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
 .punch-fly .ink path { animation: none; stroke-dashoffset: 0; }
+/* 飞行道具：火轮/飞刀/镖以图标本体从攻击者飞向目标，镖自转并略微缩小，火轮与飞刀只按航向定角。 */
+.punch-fx.punch-fly.projectile { width: var(--proj-size, 140px); height: var(--proj-size, 140px); margin: calc(var(--proj-size, 140px) * -0.5) 0 0 calc(var(--proj-size, 140px) * -0.5); pointer-events: none; }
+.punch-fly.projectile img { display: block; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 0 2px #0a1108e0) drop-shadow(0 2px 7px #0009); }
+.punch-fly.projectile.aim { animation: projectile-aim 620ms cubic-bezier(.33, .02, .63, 1) both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
+.punch-fly.projectile.spin { animation: projectile-fly 760ms cubic-bezier(.33, .02, .63, 1) both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
+.punch-fly.projectile img.spin { animation: projectile-spin 420ms linear infinite; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
+@keyframes projectile-aim {
+  0% { opacity: 0; transform: translate(0, 0) scale(.5) rotate(var(--rot, 0deg)); }
+  14% { opacity: 1; }
+  78% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--fx, 0px), var(--fy, 0px)) scale(.92) rotate(var(--rot, 0deg)); }
+}
+@keyframes projectile-fly {
+  0% { opacity: 0; transform: translate(0, 0) scale(.5); }
+  14% { opacity: 1; }
+  78% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--fx, 0px), var(--fy, 0px)) scale(.92); }
+}
+@keyframes projectile-spin { from { transform: rotate(0deg); } to { transform: rotate(var(--spin, 360deg)); } }
+/* 命中的飞刀扎进目标身体：沿飞行入射角钉入，轻颤后定住 1 秒再淡出。 */
+.punch-fx.stuck { width: 110px; height: 110px; margin: -55px 0 0 -55px; }
+.punch-fx.stuck img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 0 2px #0a1108e0) drop-shadow(0 2px 7px #0009); animation: knife-stab 1000ms cubic-bezier(.2, .9, .25, 1) both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
+@keyframes knife-stab {
+  0% { opacity: 0; transform: rotate(var(--rot, 40deg)) translateY(70px) scale(.95); }
+  14% { opacity: 1; transform: rotate(var(--rot, 40deg)) translateY(45px); }
+  21% { transform: rotate(calc(var(--rot, 40deg) + 2.4deg)) translateY(46px); }
+  29% { transform: rotate(calc(var(--rot, 40deg) - 1.8deg)) translateY(45px); }
+  37% { transform: rotate(calc(var(--rot, 40deg) + 1deg)) translateY(45.5px); }
+  45% { transform: rotate(var(--rot, 40deg)) translateY(45px); }
+  86% { opacity: 1; transform: rotate(var(--rot, 40deg)) translateY(45px); }
+  100% { opacity: 0; transform: rotate(var(--rot, 40deg)) translateY(43px); }
+}
 .punch-trail { position: absolute; z-index: 4; width: var(--len, 0px); height: 3px; margin-top: -1.5px; border-radius: 2px; transform-origin: 0 50%; background: linear-gradient(90deg, #f2f6ea00, #f2f6ea55 25%, #fff3e6a6); filter: blur(.5px); pointer-events: none; animation: punch-trail 420ms cubic-bezier(.33, .02, .63, 1) both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
 .seat.punch-target .avatar { animation: punch-shake 520ms ease-out both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
 @keyframes punch-ink { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
@@ -143,7 +175,7 @@
   80% { opacity: .42; transform: rotate(var(--rot, 0deg)) scaleX(1); }
   100% { opacity: 0; transform: rotate(var(--rot, 0deg)) scaleX(1); }
 }
-@media (prefers-reduced-motion: reduce) { .punch-fx, .punch-trail { display: none; } }
+@media (prefers-reduced-motion: reduce) { .punch-fx, .punch-trail, .move-fx, .gather-dot { display: none; } .seat.stamp-b .avatar, .seat.stamp-s .avatar, .seat.stamp-c .avatar { animation: none; } }
 
 /* 六种基础招式：出招时只在本人头像上盖一枚墨迹印记。 */
 .seat .avatar { position: relative; }
@@ -163,6 +195,116 @@
   16% { opacity: .9; }
   60% { opacity: .65; }
   100% { opacity: 0; transform: scale(1.25); }
+}
+/* 六种基础招式的专属印记：配色与动作语义各不相同（大臂发力、攒聚拢、圆盾张紧、方盾落定、闪疾避、超闪爆闪）。 */
+.move-fx::before { background: radial-gradient(circle, var(--halo, #0a1108a6), #0000 68%); }
+.move-fx.fx-z::before { --halo: #3a2c0aa6; animation-name: gather-bloom; }
+.move-fx.fx-y::before { --halo: #123a2ba6; }
+.move-fx.fx-f::before { --halo: #1a2f47a6; }
+.move-fx.fx-s::before { --halo: #2a2a2aa6; }
+.move-fx.fx-c::before { --halo: #14324aa6; }
+.move-fx.fx-z img { filter: drop-shadow(0 0 2px #0a1108e0) drop-shadow(0 2px 7px #0009) drop-shadow(0 0 5px #ffd76b66); }
+.move-fx.fx-y img { filter: drop-shadow(0 0 2px #0a1108e0) drop-shadow(0 2px 7px #0009) drop-shadow(0 0 5px #9ef4d266); }
+.move-fx.fx-f img { filter: drop-shadow(0 0 2px #0a1108e0) drop-shadow(0 2px 7px #0009) drop-shadow(0 0 5px #adceff66); }
+.move-fx.fx-s img { filter: drop-shadow(0 0 2px #0a1108e0) drop-shadow(0 2px 7px #0009) drop-shadow(0 0 6px #ffffffaa); }
+.move-fx.fx-c img { filter: drop-shadow(0 0 2px #0a1108e0) drop-shadow(0 2px 7px #0009) drop-shadow(0 0 7px #a8e0ffaa); }
+
+/* 大臂：重压盖章，肌肉两度鼓动，头像被向上顶起。 */
+.move-fx.fx-b { animation: stamp-flex 1600ms cubic-bezier(.2, .9, .25, 1) both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
+.move-fx.fx-b::after { content: ''; position: absolute; inset: 8%; border-radius: 50%; border: 2px solid #f2f6ea44; animation: flex-ripple 900ms ease-out both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
+.seat.stamp-b .avatar { animation: stamp-shoulder 620ms cubic-bezier(.2, .9, .25, 1) both; animation-delay: calc(-1 * var(--stamp-age, 0ms)); }
+@keyframes stamp-flex {
+  0% { opacity: 0; transform: scale(.5) rotate(-6deg); }
+  10% { opacity: 1; transform: scale(1.32) rotate(2deg); }
+  18% { transform: scale(1.04) rotate(0); }
+  26% { transform: scale(1.1); }
+  34% { transform: scale(1); }
+  46% { transform: scale(1.08); }
+  54% { transform: scale(1); }
+  78% { opacity: 1; transform: translateY(-1px) scale(1); }
+  100% { opacity: 0; transform: translateY(-8px) scale(.94); }
+}
+@keyframes flex-ripple { 0% { opacity: 0; transform: scale(.5); } 14% { opacity: .8; } 100% { opacity: 0; transform: scale(1.6); } }
+@keyframes stamp-shoulder { 0%, 100% { transform: translateY(0) scale(1); } 22% { transform: translateY(-5px) scale(1.05); } 55% { transform: translateY(-2px) scale(1.02); } }
+
+/* 攒：印记从外收拢，五颗墨点向中心汇聚被吸收，光晕收紧为暖金。 */
+.move-fx.fx-z { animation: stamp-gather 1600ms cubic-bezier(.2, .9, .25, 1) both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
+.gather-dot { position: absolute; left: 50%; top: 50%; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; background: #ffe9a8; filter: drop-shadow(0 0 3px #ffd76b88); pointer-events: none; animation: gather-dot 820ms cubic-bezier(.3, .1, .4, 1) both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
+@keyframes stamp-gather {
+  0% { opacity: 0; transform: scale(1.5); }
+  16% { opacity: 1; transform: scale(1.08); }
+  24% { transform: scale(.96); }
+  32% { transform: scale(1); }
+  50% { transform: scale(1.05); }
+  68% { transform: scale(.98); }
+  80% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(.7); }
+}
+@keyframes gather-bloom { 0% { opacity: 0; transform: scale(1.25); } 16% { opacity: .9; } 55% { opacity: .7; } 100% { opacity: 0; transform: scale(.85); } }
+@keyframes gather-dot { 0% { opacity: 0; transform: rotate(var(--ang, 0deg)) translateX(44px) scale(.4); } 22% { opacity: 1; } 100% { opacity: 0; transform: rotate(var(--ang, 0deg)) translateX(5px) scale(1); } }
+
+/* 圆盾：盾环收紧张紧，青色守护光环维持整段，退场时张开消散。 */
+.move-fx.fx-y { animation: stamp-taut 1600ms ease-out both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
+.move-fx.fx-y::after { content: ''; position: absolute; inset: -6%; border-radius: 50%; border: 2px solid #9ef4d233; box-shadow: inset 0 0 12px #9ef4d255; animation: guard-ring 1600ms ease-out both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
+@keyframes stamp-taut {
+  0% { opacity: 0; transform: scale(1.42); }
+  18% { opacity: 1; transform: scale(1); }
+  60% { opacity: 1; transform: scale(1.01); }
+  82% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1.14); }
+}
+@keyframes guard-ring { 0% { opacity: 0; transform: scale(1.3); } 18% { opacity: .85; transform: scale(1); } 70% { opacity: .5; } 100% { opacity: 0; transform: scale(1.08); } }
+
+/* 方盾：自上落下顿稳，方形护框闪现，退场向下沉降。 */
+.move-fx.fx-f { animation: stamp-settle 1600ms cubic-bezier(.2, .9, .25, 1) both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
+.move-fx.fx-f::after { content: ''; position: absolute; inset: 4%; border-radius: 8px; border: 2px solid #adceff66; animation: settle-square 1500ms ease-out both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
+@keyframes stamp-settle {
+  0% { opacity: 0; transform: translateY(-16px) scale(.8); }
+  12% { opacity: 1; transform: translateY(2px) scale(1.05); }
+  20% { transform: translateY(0) scale(.98); }
+  27% { transform: translateY(0) scale(1); }
+  80% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(6px) scale(.94); }
+}
+@keyframes settle-square { 0% { opacity: 0; transform: scaleY(.4); } 14% { opacity: .9; transform: scaleY(1.04); } 22% { transform: scaleY(1); } 30% { opacity: .55; } 60% { opacity: .35; } 100% { opacity: 0; } }
+
+/* 闪：闪电斜切疾现，头像向座位外侧弹开一瞬（躲开来自圆心的攻击）。 */
+.move-fx.fx-s { animation: stamp-flash 1200ms ease-out both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
+.seat.stamp-s .avatar { animation: stamp-dodge 560ms cubic-bezier(.2, .9, .25, 1) both; animation-delay: calc(-1 * var(--stamp-age, 0ms)); }
+@keyframes stamp-flash {
+  0% { opacity: 0; transform: translate(-12px, -10px) scale(.7); }
+  10% { opacity: 1; transform: translate(0, 0) scale(1.08); }
+  18% { transform: translate(2px, 1px) scale(1); }
+  55% { opacity: .9; }
+  100% { opacity: 0; transform: translate(6px, 4px) scale(.9); }
+}
+@keyframes stamp-dodge {
+  0% { transform: translate(0, 0); }
+  18% { transform: translate(calc(var(--dir-x, 0) * -9px), calc(var(--dir-y, 0) * -9px)); }
+  46% { transform: translate(calc(var(--dir-x, 0) * 2px), calc(var(--dir-y, 0) * 2px)); }
+  72%, 100% { transform: translate(0, 0); }
+}
+
+/* 超闪：双闪电两度爆闪，青光环爆发，头像向座位外二次弹避。 */
+.move-fx.fx-c { animation: stamp-superflash 1600ms ease-out both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
+.move-fx.fx-c::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid #a8e0ff77; animation: superflash-ring 900ms ease-out both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
+.seat.stamp-c .avatar { animation: stamp-superdodge 620ms cubic-bezier(.2, .9, .25, 1) both; animation-delay: calc(-1 * var(--stamp-age, 0ms)); }
+@keyframes stamp-superflash {
+  0% { opacity: 0; transform: scale(.6); }
+  8% { opacity: 1; transform: scale(1.28); }
+  14% { opacity: .5; transform: scale(1.05); }
+  22% { opacity: 1; transform: scale(1.18); }
+  30% { transform: scale(1); }
+  78% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1.1); }
+}
+@keyframes superflash-ring { 0% { opacity: 0; transform: scale(.4); } 12% { opacity: .9; } 100% { opacity: 0; transform: scale(1.75); } }
+@keyframes stamp-superdodge {
+  0% { transform: translate(0, 0); }
+  14% { transform: translate(calc(var(--dir-x, 0) * -14px), calc(var(--dir-y, 0) * -14px)); }
+  32% { transform: translate(calc(var(--dir-x, 0) * -2px), calc(var(--dir-y, 0) * -2px)); }
+  46% { transform: translate(calc(var(--dir-x, 0) * -10px), calc(var(--dir-y, 0) * -10px)); }
+  72%, 100% { transform: translate(0, 0); }
 }
 @keyframes combat-float { 0% { opacity: 0; transform: translateY(10px) scale(.9); } 12%, 75% { opacity: 1; transform: translateY(0) scale(1); } 100% { opacity: 0; transform: translateY(-18px); } }
 @keyframes damage-flash { 0%, 20% { filter: drop-shadow(0 0 8px #ff7b62); transform: translateX(-3px); } 10%, 30% { transform: translateX(3px); } 40%, 100% { filter: none; transform: none; } }
