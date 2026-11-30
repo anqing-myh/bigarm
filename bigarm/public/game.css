@@ -111,10 +111,12 @@
 .punch-fly .ink path { animation: none; stroke-dashoffset: 0; }
 /* 飞行道具：火轮/飞刀/镖以图标本体从攻击者飞向目标，镖自转并略微缩小，火轮与飞刀只按航向定角。 */
 .punch-fx.punch-fly.projectile { width: var(--proj-size, 140px); height: var(--proj-size, 140px); margin: calc(var(--proj-size, 140px) * -0.5) 0 0 calc(var(--proj-size, 140px) * -0.5); pointer-events: none; }
-.punch-fly.projectile img { display: block; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 0 2px #0a1108e0) drop-shadow(0 2px 7px #0009); }
+.punch-fly.projectile .fx-art { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 0 2px #0a1108e0) drop-shadow(0 2px 7px #0009); }
+.punch-fly.projectile.spin { --proj-size: 112px; --spin: -360deg; }
+.fx-fallback { display: grid; place-items: center; color: #fff3cf; font-size: 28px; font-weight: 700; text-shadow: 0 0 8px #0a1108; }
 .punch-fly.projectile.aim { animation: projectile-aim 620ms cubic-bezier(.33, .02, .63, 1) both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
 .punch-fly.projectile.spin { animation: projectile-fly 760ms cubic-bezier(.33, .02, .63, 1) both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
-.punch-fly.projectile img.spin { animation: projectile-spin 420ms linear infinite; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
+.punch-fly.projectile .fx-art.spin { animation: projectile-spin 420ms linear infinite; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
 @keyframes projectile-aim {
   0% { opacity: 0; transform: translate(0, 0) scale(.5) rotate(var(--rot, 0deg)); }
   14% { opacity: 1; }
@@ -130,7 +132,7 @@
 @keyframes projectile-spin { from { transform: rotate(0deg); } to { transform: rotate(var(--spin, 360deg)); } }
 /* 命中的飞刀扎进目标身体：沿飞行入射角钉入，轻颤后定住 1 秒再淡出。 */
 .punch-fx.stuck { width: 110px; height: 110px; margin: -55px 0 0 -55px; }
-.punch-fx.stuck img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 0 2px #0a1108e0) drop-shadow(0 2px 7px #0009); animation: knife-stab 1000ms cubic-bezier(.2, .9, .25, 1) both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
+.punch-fx.stuck .fx-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 0 2px #0a1108e0) drop-shadow(0 2px 7px #0009); animation: knife-stab 1000ms cubic-bezier(.2, .9, .25, 1) both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
 @keyframes knife-stab {
   0% { opacity: 0; transform: rotate(var(--rot, 40deg)) translateY(70px) scale(.95); }
   14% { opacity: 1; transform: rotate(var(--rot, 40deg)) translateY(45px); }
@@ -182,6 +184,7 @@
 .move-fx { position: absolute; left: -2%; top: -2%; width: 104%; height: 104%; z-index: 2; display: grid; place-items: center; pointer-events: none; animation: move-stamp 1600ms cubic-bezier(.2, .9, .25, 1) both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
 .move-fx::before { content: ''; position: absolute; inset: 10%; border-radius: 50%; background: radial-gradient(circle, #0a1108a6, #0a110800 68%); animation: move-bloom 1600ms ease-out both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
 .move-fx img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 0 2px #0a1108e0) drop-shadow(0 2px 7px #0009); }
+.move-fx .fx-fallback { position: relative; font-size: clamp(12px, 2.2vw, 20px); white-space: nowrap; }
 @keyframes move-stamp {
   0% { opacity: 0; transform: scale(.3) rotate(-14deg); }
   12% { opacity: 1; transform: scale(1.2) rotate(3deg); }
@@ -242,6 +245,11 @@
 }
 @keyframes gather-bloom { 0% { opacity: 0; transform: scale(1.25); } 16% { opacity: .9; } 55% { opacity: .7; } 100% { opacity: 0; transform: scale(.85); } }
 @keyframes gather-dot { 0% { opacity: 0; transform: rotate(var(--ang, 0deg)) translateX(44px) scale(.4); } 22% { opacity: 1; } 100% { opacity: 0; transform: rotate(var(--ang, 0deg)) translateX(5px) scale(1); } }
+.gather-dot:nth-child(1) { --ang: 30deg; }
+.gather-dot:nth-child(2) { --ang: 102deg; }
+.gather-dot:nth-child(3) { --ang: 174deg; }
+.gather-dot:nth-child(4) { --ang: 246deg; }
+.gather-dot:nth-child(5) { --ang: 318deg; }
 
 /* 圆盾：盾环收紧张紧，青色守护光环维持整段，退场时张开消散。 */
 .move-fx.fx-y { animation: stamp-taut 1600ms ease-out both; animation-delay: calc(-1 * var(--fx-age, 0ms)); }
