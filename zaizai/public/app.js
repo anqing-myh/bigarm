@@ -275,10 +275,10 @@ function render() {
     try{el.setSelectionRange(selectionStart,selectionEnd);}catch{}
   }
   $('#user-button').classList.toggle('hidden',!self);
-  for(const kind of ['login','register']) {
-    const link=$('#account-'+kind), room=new URLSearchParams(location.search).get('room');
-    link.classList.toggle('hidden',!accountsEnabled||token===accountSession||!!state.room||!!tutorial);
-    link.href='/auth/'+kind+(room?'?'+new URLSearchParams({room}):'');
+  for (const kind of ['login', 'register']) {
+    const link = $('#nav-account-' + kind);
+    link.classList.toggle('hidden', !accountsEnabled || !self || token===accountSession || !!state.room || !!tutorial);
+    link.href = accountHref(kind);
   }
   $('#user-button').innerHTML=self?`<span class="tiny-avatar">${avatar(0)}</span><span>${esc(self.name)}</span>`:'';
   document.title=state.room?`${state.room.name} · 仔仔竞技场`:'仔仔 · ZAIZAI ARENA';
@@ -340,8 +340,15 @@ function showTutorialResult(){
   openModal(`${modalHeader('TRAINING MATCH',result.title)}<p class="modal-description">机器人出了${robotMove==='charge'?'仔':'防'}。${result.explanation}</p><div class="modal-actions"><button class="secondary-button" data-act="tutorial-replay">再来一次</button><button class="primary-button" data-act="tutorial-exit">退出新手教程</button></div>`);
 }
 
+function accountHref(kind) {
+  const room = new URLSearchParams(location.search).get('room');
+  return '/auth/' + kind + (room ? '?' + new URLSearchParams({ room }) : '');
+}
+function showGuestLogin(){
+  openModal(`${modalHeader('GUEST LOGIN','游客登录')}<form id="login-form" aria-label="游客登录"><label class="field-label" for="nickname">临时昵称</label><input class="form-input" id="nickname" name="nickname" placeholder="你的临时昵称" maxlength="12" required autocomplete="nickname" autofocus><p class="modal-description">取个名字就能和朋友开玩。</p><button class="primary-button full-width" type="submit">进入大厅 ${icon('arrow',18)}</button></form>`);
+}
 function landing(){
-  return `<section class="welcome"><div class="welcome-copy"><div class="pill"><i class="live-dot"></i> 随时开一局，朋友即对手</div><h1>蓄一手。<br>等一个<span class="accent">好时机<span class="title-star">✳</span></span>。</h1><p class="welcome-description">看似简单的出招，意想不到的反击。<br>叫上朋友，在这一回合，猜透彼此。</p><form id="login-form" class="login-card"><label for="nickname">先给自己起个名字<span>无需注册，即刻开玩</span></label><div class="login-input-row"><span class="input-icon">${icon('users')}</span><input id="nickname" name="nickname" data-preserve placeholder="你的临时昵称" maxlength="12" required autocomplete="nickname" aria-label="临时昵称"></div><div class="login-actions"><button class="primary-button login-enter" type="submit">进入大厅 ${icon('arrow',18)}</button><button class="rules-highlight" type="button" data-act="rules"><span class="nav-icon">▤</span> 玩法手册</button></div><small>这个名字只会显示在对局中，刷新页面可继续连接。</small></form><div class="welcome-facts"><span>${icon('users',17)} 2–8 人同场</span><span>${icon('clock',17)} 同时出招</span><span>♧ 好友联机</span></div></div><div class="welcome-art"><div class="art-grid"></div><div class="art-orbit orbit-one"></div><div class="art-orbit orbit-two"></div><span class="art-coordinate">ARENA_001 / READY TO PLAY</span><span class="floating-tag tag-top">✦ 蓄力中…</span><div class="hero-mascot mascot-one">${avatar(0)}<span class="hero-name">仔仔 <i>READY</i></span></div><div class="hero-mascot mascot-two">${avatar(1)}<span class="hero-name">小蓝 <i>READY</i></span></div><div class="hero-mascot mascot-three">${avatar(2)}<span class="hero-name">橘子 <i>READY</i></span></div><div class="hero-burst">✹</div><span class="floating-tag tag-bottom">下一招，你猜？ ${icon('arrow',16)}</span><div class="art-caption"><span class="live-dot"></span> EVERY ROUND IS A MIND GAME.</div></div></section><section class="onboarding-strip"><div class="strip-heading"><span class="eyebrow">EASY TO PLAY. HARD TO PREDICT.</span><h2>三步，就入局。</h2></div><div><span class="step-number">01</span><h3>叫上你的搭子</h3><p>创建房间，分享链接，集合。</p></div><div><span class="step-number">02</span><h3>悄悄锁定招式</h3><p>蓄力、防御或攻击，同时亮招。</p></div><div><span class="step-number">03</span><h3>活到最后一刻</h3><p>见招拆招，成为最后的幸存者。</p></div></section>`;
+  return `<section class="welcome"><div class="welcome-copy"><div class="pill"><i class="live-dot"></i> 随时开一局，朋友即对手</div><h1>蓄一手。<br>等一个<span class="accent">好时机<span class="title-star">✳</span></span>。</h1><p class="welcome-description">看似简单的出招，意想不到的反击。<br>叫上朋友，在这一回合，猜透彼此。</p><div class="login-card home-entry">${accountsEnabled?`<div class="home-entry-row"><a id="account-login" class="primary-button" href="${accountHref('login')}">玄天账号登录</a><a id="account-register" class="secondary-button" href="${accountHref('register')}">注册</a></div>`:''}<button type="button" class="secondary-button home-guest" data-act="guest-login">游客登录</button><div class="home-entry-row"><button class="secondary-button" type="button" data-act="rules">玩法手册</button><button class="secondary-button" type="button" data-act="tutorial-start">新手教程</button></div></div><div class="welcome-facts"><span>${icon('users',17)} 2–8 人同场</span><span>${icon('clock',17)} 同时出招</span><span>♧ 好友联机</span></div></div><div class="welcome-art"><div class="art-grid"></div><div class="art-orbit orbit-one"></div><div class="art-orbit orbit-two"></div><span class="art-coordinate">ARENA_001 / READY TO PLAY</span><span class="floating-tag tag-top">✦ 蓄力中…</span><div class="hero-mascot mascot-one">${avatar(0)}<span class="hero-name">仔仔 <i>READY</i></span></div><div class="hero-mascot mascot-two">${avatar(1)}<span class="hero-name">小蓝 <i>READY</i></span></div><div class="hero-mascot mascot-three">${avatar(2)}<span class="hero-name">橘子 <i>READY</i></span></div><div class="hero-burst">✹</div><span class="floating-tag tag-bottom">下一招，你猜？ ${icon('arrow',16)}</span><div class="art-caption"><span class="live-dot"></span> EVERY ROUND IS A MIND GAME.</div></div></section><section class="onboarding-strip"><div class="strip-heading"><span class="eyebrow">EASY TO PLAY. HARD TO PREDICT.</span><h2>三步，就入局。</h2></div><div><span class="step-number">01</span><h3>叫上你的搭子</h3><p>创建房间，分享链接，集合。</p></div><div><span class="step-number">02</span><h3>悄悄锁定招式</h3><p>蓄力、防御或攻击，同时亮招。</p></div><div><span class="step-number">03</span><h3>活到最后一刻</h3><p>见招拆招，成为最后的幸存者。</p></div></section>`;
 }
 function lobby(){
   const rooms=state.rooms.filter(r=>(ui.filter==='all'||['waiting','finished'].includes(r.phase))&&`${r.name} ${r.id} ${r.hostName}`.toLowerCase().includes(ui.search.toLowerCase()));
@@ -515,6 +522,7 @@ document.addEventListener('click',async event=>{
   if(act==='tutorial-interrupt')return tutorialInterrupt(id);
   if(act==='tutorial-exit'){tutorial=null;dialog.close();render();return;}
   if(act==='tutorial-move')return tutorialMove(id);
+  if(act==='guest-login')return showGuestLogin();
   if(act==='rules')return showRules();
   if(act==='show-history')return openModal(`${modalHeader('ROUND HISTORY','战况记录')}${logPanel(state.room)}`,'wide');
   if(act==='show-leaderboard')return openModal(`${modalHeader('ROOM RANKING','排行榜')}${leaderboardPanel(state.room)}`);
@@ -562,9 +570,14 @@ document.addEventListener('submit',async event=>{
   if(!['login-form','join-form','create-form'].includes(form.id))return;
   event.preventDefault();
   if(form.id==='login-form'){
-    const name=$('#nickname').value.trim();if(!name)return;
-    const button=form.querySelector('button');button.disabled=true;button.textContent='正在进入…';
-    try{await login(name);}catch(e){toast(e.message);render();}return;
+    const input=form.elements.nickname, name=input.value.trim(), button=form.querySelector('button');
+    if(button.disabled)return;
+    if(!name){input.value='';input.reportValidity();return;}
+    button.disabled=true;
+    try{await login(name);if(dialog.contains(form))dialog.close();}
+    catch(e){toast(e.message);input.focus();}
+    finally{button.disabled=false;}
+    return;
   }
   if(form.id==='join-form')return command('/rooms/join',{roomId:$('#join-code').value.trim()});
   if(form.id==='create-form'){

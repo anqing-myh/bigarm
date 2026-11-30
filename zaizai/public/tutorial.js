@@ -99,8 +99,6 @@ tutorialPage=function(){
 const originalTutorialCatalog=attachTutorialCatalog;
 attachTutorialCatalog=function(){
   originalTutorialCatalog();
-  const landingActions=app.querySelector('.login-actions');
-  if(landingActions)landingActions.insertAdjacentHTML('beforeend','<button type="button" class="secondary-button" data-act="tutorial-start">新手教程</button>');
   const catalog=app.querySelector('.tutorial-catalog small');
   if(catalog)catalog.textContent='继续本地保存的教程进度';
 };

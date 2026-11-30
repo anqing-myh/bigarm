@@ -30,7 +30,7 @@ async function waitInfo(p, predicate) {
   for (let i = 0; i < 200; i++) { const s = await info(p); if (predicate(s)) return s; await p.waitForTimeout(50); }
   assert.fail('browser did not reach room state');
 }
-async function login(p, name, url = base) { await p.goto(url); await p.locator('#nickname').fill(name); await p.locator('#login button').click(); await p.locator('.room-toolbar,.lobby').first().waitFor(); }
+async function login(p, name, url = base) { await p.goto(url); await p.getByRole('button', { name: '游客登录' }).click(); await p.locator('#nickname').fill(name); await p.locator('#login button').click(); await p.locator('.room-toolbar,.lobby').first().waitFor(); }
 async function move(p, id) {
   if (!id.startsWith('basic')) await p.locator('#move-search').fill(MOVES[id].name);
   await p.locator(`#app [data-act=move][data-id=${id}]`).click();
@@ -46,17 +46,28 @@ async function round(a, b, am, bm) {
 async function fits(p) { assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'horizontal overflow'); }
 async function battlefieldFits(p) {
   await fits(p);
-  const box = await p.locator('.battle-layout').boundingBox();
+  const box = await p.locator('.battle-layout').evaluate(el => el.getBoundingClientRect().toJSON());
   const viewport = p.viewportSize();
   assert.ok(box.y >= 0 && box.y + box.height <= viewport.height + 1, `battlefield and controls must share viewport: ${JSON.stringify({ box, viewport })}`);
 }
 try {
   const a = await page(), b = await page();
+  // Keep the first background image pending to simulate a cold cache on a slow link.
+  const fxRequests = [];
+  let releaseBasicImage;
+  const slowImage = new Promise(resolve => { releaseBasicImage = resolve; });
+  await b.route('**/fx/*.png', async route => {
+    const path = new URL(route.request().url()).pathname;
+    fxRequests.push(path);
+    if (path === '/fx/basic-b.png') await slowImage;
+    await route.continue().catch(() => {}); // The page may close while a request is pending.
+  });
   await a.goto(base); await fits(a); await a.screenshot({ path: 'test-results/home-desktop.png', fullPage: true });
   await a.locator('#rules-button').click(); await a.locator('#rule-search').fill('回旋镖');
   assert.ok((await a.locator('.rules-list').innerText()).includes('单体'));
   await a.locator('#close-modal').click();
   await login(a, '甲'); await login(b, '乙');
+  assert.deepEqual(fxRequests, [], 'the lobby does not preload battle images');
   await a.locator('#create [name=name]').fill('朋友的竞技场');
   await a.locator('#create [name=name]').evaluate(el => { el.focus(); el.setSelectionRange(2, 2); });
   await b.locator('#create button').click(); await b.locator('[data-act=leave]').waitFor();
@@ -85,6 +96,12 @@ try {
   await b.locator('#join [name=roomId]').fill(roomId); await b.locator('#join button').click();
   await a.locator('[data-act=ready]').click(); await b.locator('[data-act=ready]').click();
   await a.locator('[data-act=move][data-id=basicB]').waitFor();
+  await b.locator('[data-act=move][data-id=basicZ]').waitFor();
+  assert.deepEqual(fxRequests, ['/fx/basic-b.png'], 'only one background request starts');
+  const selectedImage = b.waitForResponse('**/fx/basic-z.png');
+  await b.locator('[data-act=move][data-id=basicZ]').click();
+  assert.ok((await selectedImage).ok());
+  assert.deepEqual(fxRequests, ['/fx/basic-b.png', '/fx/basic-z.png'], 'selected image bypasses the background queue');
   await battlefieldFits(a);
   await a.locator('#move-search').fill('huixuanbiao'); assert.equal(await a.locator('#move-results button').count(), 0);
   await a.locator('#move-search').fill(''); await a.locator('[data-act=all-moves]').click();
@@ -95,6 +112,16 @@ try {
   await a.screenshot({ path: 'test-results/selection-desktop.png', fullPage: true });
   await move(a, 'basicB');
   const secret = await info(b); assert.equal(secret.room.actions, null); assert.equal(secret.room.ownAction, null);
+  await move(b, 'basicB');
+  const fallback = b.locator('.seat.mine .move-fx.fx-b .fx-fallback');
+  await fallback.waitFor({ state: 'attached' });
+  assert.equal(fxRequests.filter(url => url === '/fx/basic-b.png').length, 1, 'a pending image is not requested twice');
+  const basicImageLoaded = b.waitForResponse('**/fx/basic-b.png');
+  releaseBasicImage();
+  assert.ok((await basicImageLoaded).ok());
+  assert.equal(await fallback.count(), 1, 'a late image does not replace the current fallback');
+  await waitInfo(a, s => s.room.round === 2 && s.room.phase === 'selecting');
+  await move(a, 'kick');
   const spectator = await page(390); await spectator.setViewportSize({ width: 390, height: 844 });
   await login(spectator, '观战朋友');
   await spectator.locator(`[data-act=join][data-id="${roomId}"]`).click();
@@ -107,8 +134,11 @@ try {
   await spectator.locator('.seat').first().click(); await spectator.locator('.equipment-detail').waitFor(); await spectator.locator('#close-modal').click();
   await spectator.reload(); await spectator.locator('.spectator-panel').waitFor();
   await spectator.screenshot({ path: 'test-results/spectator-mobile.png', fullPage: true });
-  await move(b, 'basicB'); await waitInfo(a, s => s.room.round === 2 && s.room.phase === 'selecting');
-  await round(a, b, 'kick', 'basicB');
+  await move(b, 'basicB');
+  const decodedStamp = b.locator('.seat.mine .move-fx.fx-b img');
+  await decodedStamp.waitFor({ state: 'attached' });
+  assert.ok(await decodedStamp.evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
+  await waitInfo(a, s => s.room.round === 3 && s.room.phase === 'selecting');
   assert.equal((await info(b)).room.players.find(p => p.name === '乙').hp, 4);
   await b.locator('.combat-fx.damage').waitFor();
   await b.screenshot({ path: 'test-results/damage-mobile.png', fullPage: true });
@@ -353,6 +383,9 @@ try {
   await recipient.addInitScript(token => sessionStorage.setItem('bigarm-token', token), v3Actors.bot);
   await recipient.goto(v2Base); await recipient.locator('[data-act=lock]').waitFor();
   const skyRound = (await info(v3)).room.round;
+  // The direct HTTP fixture advances faster than the UI's polling interval.
+  // Reload before searching so a pending round change cannot clear the search.
+  await v3.reload();
   await v3.locator('[data-act=lock]').waitFor(); await move(v3, 'skyDodge');
   await move(recipient, 'basicB');
   await waitInfo(recipient, s => s.room.pending?.kind === 'healTransfer');

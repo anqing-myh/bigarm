@@ -44,7 +44,9 @@ try {
       await page.goto(base);
       await page.locator('#account-register').waitFor();
       assert.equal(await page.locator('#account-register').getAttribute('href'), '/auth/register');
-      assert.ok(await page.locator('#nickname').isVisible());
+      assert.equal(await page.locator('#nickname').count(), 0);
+      assert.ok(await page.locator('.home-entry #account-login').isVisible());
+      assert.ok(await page.locator('.home-entry [data-act=guest-login]').isVisible());
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'account links fit on mobile');
       await page.locator('#account-login').click();
       await page.locator('#user-button').filter({ hasText: self.name }).waitFor();
@@ -54,6 +56,8 @@ try {
       await page.locator('#user-button').click();
       await page.getByRole('button', { name: /退出(仔仔|大臂)登录/ }).click();
       await page.locator('#account-login').waitFor();
+      await page.getByRole('button', { name: '游客登录' }).click();
+      assert.ok(await page.locator('dialog[open] #nickname').isVisible());
       await page.locator('#nickname').fill('游客');
       await page.locator(game === 'zaizai' ? '#login-form button[type=submit]' : '#login button').click();
       await page.locator('#user-button').filter({ hasText: '游客' }).waitFor();

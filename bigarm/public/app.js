@@ -5,14 +5,74 @@ const $ = selector => document.querySelector(selector);
 const app = $('#app'), modal = $('#modal'), modalContent = $('#modal-content');
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let token = sessionStorage.getItem('bigarm-token'), data = null, key = '', busy = false, offset = 0;
+const accountSession = Symbol('account session');
+let accountsEnabled = false;
 const ui = { move: 'basicB', targets: [], search: '', direction: 'clockwise', blessing: {}, roomName: '', capacity: 10 };
 let composing = false, feedback = [], feedbackId = 0, feedbackTimer;
 let punchFx = [], punchFxId = 0, punchStamp = '';
 let basicFx = [], basicFxId = 0;
 let delayedProjectiles = [];
-const BASIC_FX_MOVES = new Set(['basicB', 'basicZ', 'basicF', 'basicY', 'basicS', 'basicC']);
+const BASIC_FX = Object.fromEntries(Array.from('BZFYSC', letter => [`basic${letter}`, `/fx/basic-${letter.toLowerCase()}.png`]));
 // 飞行道具：火轮、飞刀、镖的图标从攻击者飞向目标；镖的图案在飞行中自转，火轮与飞刀只按航向定角；飞刀停在目标身前，命中后由扎刀特效接续。
-const PROJECTILE_FX = { fireWheel: { img: '/fx/fireWheel.png' }, flyingKnife: { img: '/fx/flyingKnife.png', stopShort: 100 }, dart: { img: '/fx/dart.png', spin: '-360deg', size: 112 } };
+const PROJECTILE_FX = { fireWheel: { img: '/fx/fireWheel.png', glyph: '◉' }, flyingKnife: { img: '/fx/flyingKnife.png', glyph: '▲', stopShort: 100 }, dart: { img: '/fx/dart.png', glyph: '✦', spin: true } };
+const fxImages = new Map();
+const fxQueue = new Map();
+const reducedFx = matchMedia('(prefers-reduced-motion: reduce)');
+let fxActive = 0, fxBackground = 0;
+
+// The return value is sampled once per effect so late images never replace a live fallback.
+function loadMoveImage(move, foreground = true) {
+  const url = BASIC_FX[move] ?? PROJECTILE_FX[move]?.img;
+  if (!url || reducedFx.matches) return null;
+  const cached = fxImages.get(url);
+  if (cached?.ready) {
+    fxImages.delete(url); fxImages.set(url, cached);
+    return url;
+  }
+  if (!cached || (cached.retryAt && Date.now() >= cached.retryAt)) {
+    fxQueue.set(url, foreground || fxQueue.get(url) === true);
+    pumpFxImages();
+  }
+  return null;
+}
+
+function pumpFxImages() {
+  if (reducedFx.matches) { fxQueue.clear(); return; }
+  // Reserve one of the two slots for selected moves or revealed actions.
+  while (fxActive < 2 && fxQueue.size) {
+    const next = [...fxQueue].find(([, foreground]) => foreground) ?? (!fxBackground && fxQueue.entries().next().value);
+    if (!next) break;
+    const [url, foreground] = next;
+    fxQueue.delete(url);
+    const image = new Image();
+    const entry = { image, ready: false };
+    fxImages.set(url, entry);
+    fxActive++;
+    if (!foreground) fxBackground++;
+    image.fetchPriority = foreground ? 'high' : 'low';
+    const timeout = setTimeout(() => image.removeAttribute('src'), 8000);
+    image.src = url;
+    image.decode().then(() => { entry.ready = true; }, () => {
+      entry.image = null;
+      entry.retryAt = Date.now() + 30000;
+    }).finally(() => {
+      clearTimeout(timeout);
+      fxActive--;
+      if (!foreground) fxBackground--;
+      // Retain recently used decoded images, but cap memory as the catalog grows.
+      for (const [key, value] of fxImages) {
+        if (fxImages.size <= 24) break;
+        if (value.ready || value.retryAt) fxImages.delete(key);
+      }
+      pumpFxImages();
+    });
+  }
+}
+
+function fxArt(src, fallback, spinning = false) {
+  const spin = spinning ? ' spin' : '';
+  return src ? `<img src="${src}" alt="" class="fx-art${spin}">` : `<span class="fx-art fx-fallback${spin}">${esc(fallback)}</span>`;
+}
 const spellDescriptions = {
   shock: '指定另一名玩家，移除一件可被小电移除的装备，由受术者选择。自己本回合 2 级免伤。',
   phoenixGuard: '本回合获得 2 级免伤与 2 级免控。', ghostDodge: '使用当回合及下回合拥有超闪防法，共 2 回合；不获得基础超闪，但获得一个幽灵闪招式资源。',
@@ -74,8 +134,7 @@ function punchFlights() {
   return punchFx.filter(f => f.kind === 'fly').map(f => {
     const trail = `<span class="punch-trail" data-punch-trail="${f.id}" aria-hidden="true"></span>`;
     if (f.projectile) {
-      const style = `--proj-size: ${f.projectile.size ?? 140}px;${f.projectile.spin ? ` --spin: ${f.projectile.spin};` : ''}`;
-      return `${trail}<span class="punch-fx punch-fly projectile ${f.projectile.spin ? 'spin' : 'aim'}" data-punch-flight="${f.id}" aria-hidden="true" style="${style}"><img src="${f.projectile.img}" alt=""${f.projectile.spin ? ' class="spin"' : ''}></span>`;
+      return `${trail}<span class="punch-fx punch-fly projectile ${f.projectile.spin ? 'spin' : 'aim'}" data-punch-flight="${f.id}" aria-hidden="true">${fxArt(f.image, f.projectile.glyph, f.projectile.spin)}</span>`;
     }
     return `${trail}<span class="punch-fx punch-fly" data-punch-flight="${f.id}" aria-hidden="true">${punchArt('cast')}</span>`;
   }).join('');
@@ -83,7 +142,7 @@ function punchFlights() {
 function toast(message) { $('#toast').textContent = message; $('#toast').hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { $('#toast').hidden = true; }, 4500); }
 function connected(ok) { $('#connection').classList.toggle('offline', !ok); $('#connection span').textContent = ok ? '实时联机' : '正在重连'; }
 async function api(path, body, method = 'POST') {
-  const response = await fetch(path, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(12000) });
+  const response = await fetch(path, { method, headers: { ...(token && token !== accountSession ? { Authorization: `Bearer ${token}` } : {}), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(16000) });
   const result = await response.json();
   if (!response.ok) { if (response.status === 401) { token = null; sessionStorage.removeItem('bigarm-token'); data = null; key = ''; render(); } throw new Error(result.error || '请求失败'); }
   return result;
@@ -93,6 +152,10 @@ function receive(next) {
   const newRound = next.room?.phase === 'selecting' && (data?.room?.round !== next.room.round || data?.room?.gameNumber !== next.room.gameNumber);
   if (newRound) { ui.move = 'basicB'; ui.targets = []; ui.search = ''; }
   if (data?.room?.pending?.id !== next.room?.pending?.id) ui.blessing = {};
+  if (data?.room?.id !== next.room?.id) {
+    fxQueue.clear();
+    if (next.room) for (const move of [...Object.keys(BASIC_FX), 'dart']) loadMoveImage(move, false);
+  }
   if (data?.room?.id !== next.room?.id || data?.room?.gameNumber !== next.room?.gameNumber) { feedback = []; punchFx = []; basicFx = []; delayedProjectiles = []; }
   const now = Date.now();
   feedback = feedback.filter(f => f.until > now);
@@ -106,7 +169,7 @@ function receive(next) {
   offset = next.serverTime - Date.now(); data = next; connected(true); render();
 }
 // 揭晓回合时：为每记拳生成出招墨拳与飞行轨迹，为火轮/镖放出图标飞行，为每个基础动作在本人头像上盖一枚印记。
-// 飞刀延迟一回合才攻击：出招回合先记录，下一回合揭晓时再放出飞行，实际命中（含打盾）时钉入目标 1 秒。只认玩家实际选择的招式，超时自动出的大臂不触发。
+// 飞刀延迟一回合才攻击：出招回合先记录，下一回合揭晓时再放出飞行，记录到生命伤害时钉入目标 1 秒。超时自动出的大臂不触发印记。
 function detectActionFx(room, now) {
   if (!room || room.phase !== 'reveal' || !room.actions) return;
   const stamp = `${room.id}:${room.gameNumber}:${room.round}`;
@@ -114,17 +177,19 @@ function detectActionFx(room, now) {
   punchStamp = stamp;
   const hits = (room.result?.damage || []).filter(d => d.move === 'punch' && d.amount > d.blessing);
   for (const shot of delayedProjectiles) if (room.round === shot.castRound + 1) {
-    punchFx.push({ id: ++punchFxId, kind: 'fly', fromId: shot.fromId, targetId: shot.targetId, projectile: shot.projectile, start: now + 130, until: now + 2000 });
+    const image = loadMoveImage('flyingKnife');
+    punchFx.push({ id: ++punchFxId, kind: 'fly', fromId: shot.fromId, targetId: shot.targetId, projectile: shot.projectile, image, start: now + 130, until: now + 2000 });
     // 被防法防住或被互攻抵消时没有伤害事件，不显示扎刀。
-    if ((room.result?.damage || []).some(d => d.move === 'flyingKnife' && d.amount > d.blessing && d.source === shot.fromId && d.target === shot.targetId)) punchFx.push({ id: ++punchFxId, playerId: shot.targetId, fromId: shot.fromId, kind: 'stuck', start: now + 740, until: now + 1740 });
+    if ((room.result?.damage || []).some(d => d.move === 'flyingKnife' && d.amount > d.blessing && d.source === shot.fromId && d.target === shot.targetId)) punchFx.push({ id: ++punchFxId, playerId: shot.targetId, fromId: shot.fromId, kind: 'stuck', image, start: now + 740, until: now + 1740 });
   }
   delayedProjectiles = delayedProjectiles.filter(shot => room.round <= shot.castRound);
   for (const [playerId, action] of Object.entries(room.actions)) {
-    if (!action.automatic && BASIC_FX_MOVES.has(action.move)) basicFx.push({ id: ++basicFxId, playerId, move: action.move, start: now + 120, until: now + 1800 });
+    if (!action.automatic && Object.hasOwn(BASIC_FX, action.move)) basicFx.push({ id: ++basicFxId, playerId, move: action.move, image: loadMoveImage(action.move), start: now + 120, until: now + 1800 });
     const projectile = PROJECTILE_FX[action.move], projectileTarget = action.targets?.[0];
     if (projectile && projectileTarget) {
+      const image = loadMoveImage(action.move);
       if (MOVES[action.move]?.delay) delayedProjectiles.push({ fromId: playerId, targetId: projectileTarget, projectile, castRound: room.round });
-      else punchFx.push({ id: ++punchFxId, kind: 'fly', fromId: playerId, targetId: projectileTarget, projectile, start: now + 130, until: now + 2000 });
+      else punchFx.push({ id: ++punchFxId, kind: 'fly', fromId: playerId, targetId: projectileTarget, projectile, image, start: now + 130, until: now + 2000 });
     }
     if (action.move !== 'punch') continue;
     const targetId = action.targets?.[0];
@@ -135,8 +200,15 @@ function detectActionFx(room, now) {
 }
 async function refresh() { if (!token) return; const identity = token; const next = await api('/api/state', undefined, 'GET'); if (identity === token) receive(next); }async function polling() { try { await refresh(); } catch { connected(false); } finally { setTimeout(polling, 800); } }
 function show(content) { modal.dataset.kind = ''; modalContent.innerHTML = content; if (!modal.open) modal.showModal(); }
+function accountHref(kind) {
+  const room = new URLSearchParams(location.search).get('room');
+  return '/auth/' + kind + (room ? '?' + new URLSearchParams({ room }) : '');
+}
+function showGuestLogin() {
+  show('<h2>游客登录</h2><form id="login" aria-label="游客登录"><label for="nickname">临时昵称</label><input class="invite-field" id="nickname" name="name" maxlength="12" required placeholder="你在战场上的名字" autocomplete="nickname" autofocus><button class="primary-button full-width" type="submit">进入大厅 ↗</button></form>');
+}
 function home() {
-  return `<section class="hero"><div><span class="pill"><span class="live-dot"></span> 与朋友，共赴一场策略对决</span><h1>积蓄力量，<br>见招拆招<span class="accent">。</span></h1><p>六种资源，百般变化。<br>蓄力、造盾、预判——在同时亮招的瞬间，决定胜负。</p><form id="login" class="login-card"><label for="nickname">给自己起一个临时昵称</label><div class="input-row"><input id="nickname" name="name" maxlength="12" required placeholder="你在战场上的名字" autocomplete="nickname"><button class="primary-button">进入大厅 ↗</button></div><small class="fine">无需账号 · 2–10 人联机 · 手机与电脑都能玩</small></form><button class="text-button" data-act="rules">先看看招式手册 →</button></div><div class="hero-art" aria-label="大臂竞技场插画"><div class="art-grid"></div><div class="orbit outer"></div><div class="orbit"></div><span class="art-label">BIGARM / ROUND 01</span><div class="hero-creature">${avatar(0)}</div><div class="hero-creature two">${avatar(1)}</div><div class="hero-creature three">${avatar(2)}</div><span class="float-card">✦ 积蓄，等待时机</span><span class="float-card lower">◇ 护盾，守住每一招</span><span class="art-bottom">● 同时选择 · 同时亮招 · 一起开局</span></div></section><section class="steps"><div><span class="eyebrow">HOW TO PLAY</span><h2>三步，进入战场。</h2></div><div><h3>01 / 叫上朋友</h3><p>创建房间，分享房间号或邀请链接。</p></div><div><h3>02 / 选择招式</h3><p>积蓄六种资源，制造护盾，指定目标。</p></div><div><h3>03 / 同时亮招</h3><p>比较攻击点数，完成选盾与减伤，决出胜者。</p></div></section>`;
+  return `<section class="hero"><div><span class="pill"><span class="live-dot"></span> 与朋友，共赴一场策略对决</span><h1>积蓄力量，<br>见招拆招<span class="accent">。</span></h1><p>六种资源，百般变化。<br>蓄力、造盾、预判——在同时亮招的瞬间，决定胜负。</p><div class="login-card home-entry">${accountsEnabled?`<div class="home-entry-row"><a id="account-login" class="primary-button" href="${accountHref('login')}">玄天账号登录</a><a id="account-register" class="secondary-button" href="${accountHref('register')}">注册</a></div>`:''}<button type="button" class="secondary-button home-guest" data-act="guest-login">游客登录</button><div class="home-entry-row"><button class="secondary-button" type="button" data-act="rules">招式手册</button></div></div></div><div class="hero-art" aria-label="大臂竞技场插画"><div class="art-grid"></div><div class="orbit outer"></div><div class="orbit"></div><span class="art-label">BIGARM / ROUND 01</span><div class="hero-creature">${avatar(0)}</div><div class="hero-creature two">${avatar(1)}</div><div class="hero-creature three">${avatar(2)}</div><span class="float-card">✦ 积蓄，等待时机</span><span class="float-card lower">◇ 护盾，守住每一招</span><span class="art-bottom">● 同时选择 · 同时亮招 · 一起开局</span></div></section><section class="steps"><div><span class="eyebrow">HOW TO PLAY</span><h2>三步，进入战场。</h2></div><div><h3>01 / 叫上朋友</h3><p>创建房间，分享房间号或邀请链接。</p></div><div><h3>02 / 选择招式</h3><p>积蓄六种资源，制造护盾，指定目标。</p></div><div><h3>03 / 同时亮招</h3><p>比较攻击点数，完成选盾与减伤，决出胜者。</p></div></section>`;
 }
 function lobby() {
   return `<div class="page-heading"><div><span class="eyebrow">THE LOBBY</span><h1>下一场对决，等你入席 <span class="accent">✦</span></h1><p>你好，${esc(data.self.name)}。创建一个房间，或加入朋友的战场。</p></div></div><div class="lobby"><section class="room-grid">${data.rooms.length ? data.rooms.map(r => `<article class="room-card"><span class="status-pill">${r.phase === 'waiting' || r.phase === 'finished' ? '等待入席' : '正在对局'}</span><h2>${esc(r.name)}</h2><p class="room-id"># ${r.id}</p><footer><span>${r.count} / ${r.capacity} 人 · ${r.spectators || 0} 人观战</span><button class="text-button accent" data-act="join" data-id="${r.id}" >${['selecting', 'choice', 'reveal'].includes(r.phase) || r.count >= r.capacity ? '进入观战' : '加入房间'} ↗</button></footer></article>`).join('') : '<div class="empty"><b>战场还很安静。</b><p>创建第一个房间，叫上朋友一起开始。</p><span class="accent">✦</span></div>'}</section><aside><section class="panel"><span class="eyebrow">YOUR ARENA</span><h2>创建房间</h2><form id="create"><input name="name" aria-label="房间名称" maxlength="20" placeholder="给房间起个名字" value="${esc(ui.roomName)}"><label>人数上限 <select name="capacity">${Array.from({ length: 9 }, (_, i) => i + 2).map(n => `<option ${n === ui.capacity ? 'selected' : ''}>${n}</option>`).join('')}</select></label><button class="primary-button">创建并进入 ↗</button></form></section><section class="panel"><h2>加入朋友</h2><form id="join"><input name="roomId" aria-label="房间号" maxlength="6" placeholder="输入 6 位房间号" required><button class="secondary-button">加入房间 →</button></form></section><button class="text-button" data-act="rules">查看完整招式手册 →</button></aside></div>`;
@@ -182,10 +254,10 @@ function seats(room) {
     const ownStamp = basicFx.find(f => f.playerId === p.id);
     const stamps = basicFx.filter(f => f.playerId === p.id).map(f => {
       const letter = f.move.slice(-1).toLowerCase();
-      const dots = letter === 'z' ? [30, 102, 174, 246, 318].map(deg => `<i class="gather-dot" style="--ang: ${deg}deg"></i>`).join('') : '';
-      return `<span class="move-fx fx-${letter}" data-basic-fx="${f.id}">${dots}<img src="/fx/basic-${letter}.png" alt=""></span>`;
+      const dots = letter === 'z' ? '<i class="gather-dot"></i>'.repeat(5) : '';
+      return `<span class="move-fx fx-${letter}" data-basic-fx="${f.id}" aria-hidden="true">${dots}${fxArt(f.image, MOVES[f.move].name)}</span>`;
     }).join('');
-    return `<button class="seat ${p.id === data.self.id ? 'mine' : ''} ${(p.defeated ?? p.hp <= 0) ? 'dead' : ''} ${selected ? 'selected' : ''} ${canTarget ? 'targetable' : ''} ${effects.some(f => f.kind === 'damage') ? 'taking-damage' : ''} ${fx.some(f => ['hit', 'stuck'].includes(f.kind)) ? 'punch-target' : ''} ${ownStamp ? `stamp-${ownStamp.move.slice(-1).toLowerCase()}` : ''}" data-act="seat" data-id="${p.id}" data-position="${(index - ownIndex + members.length) % members.length}" data-count="${members.length}" aria-label="${esc(p.name)}，${p.hp} 生命${canTarget ? '，选择目标' : ''}">${bubble ? `<span class="bubble">${esc(bubble)}</span>` : ''}${avatar(p.seat, stamps)}<strong>${p.seat + 1}. ${esc(p.name)}${p.id === data.self.id ? ' · 你' : ''}</strong><span class="vitals">♥ ${p.hp} / ${p.maxHp}${p.resources.Q ? ' · 祝 ' + p.resources.Q : ''}</span><span class="resources">${Object.entries(BASE_RESOURCE_NAMES).filter(([k]) => k !== 'Q').map(([k, name]) => `<span>${name} ${p.resources[k]}</span>`).join('')}</span><span class="equipment-line">${p.shields.map(s => EQUIPMENT[s.type].name).join(' · ') || (p.connected ? '暂无装备' : '暂时离线')}</span><span class="seat-effects">${statusBadges(room, p)}</span>${effects.length ? `<span class="combat-feedback" role="status">${effects.map(f => `<span class="combat-fx ${f.kind}" data-feedback="${f.id}">${esc(f.text)}</span>`).join('')}</span>` : ''}${fx.length ? `<span class="punch-fx-layer" aria-hidden="true">${fx.map(f => f.kind === 'stuck' ? `<span class="punch-fx stuck" data-punch="${f.id}" data-punch-stuck="${f.id}"><img src="/fx/flyingKnife.png" alt=""></span>` : `<span class="punch-fx ${f.kind}" data-punch="${f.id}">${punchArt(f.kind)}</span>`).join('')}</span>` : ''}</button>`;
+    return `<button class="seat ${p.id === data.self.id ? 'mine' : ''} ${(p.defeated ?? p.hp <= 0) ? 'dead' : ''} ${selected ? 'selected' : ''} ${canTarget ? 'targetable' : ''} ${effects.some(f => f.kind === 'damage') ? 'taking-damage' : ''} ${fx.some(f => ['hit', 'stuck'].includes(f.kind)) ? 'punch-target' : ''} ${ownStamp ? `stamp-${ownStamp.move.slice(-1).toLowerCase()}` : ''}" data-act="seat" data-id="${p.id}" data-position="${(index - ownIndex + members.length) % members.length}" data-count="${members.length}" aria-label="${esc(p.name)}，${p.hp} 生命${canTarget ? '，选择目标' : ''}">${bubble ? `<span class="bubble">${esc(bubble)}</span>` : ''}${avatar(p.seat, stamps)}<strong>${p.seat + 1}. ${esc(p.name)}${p.id === data.self.id ? ' · 你' : ''}</strong><span class="vitals">♥ ${p.hp} / ${p.maxHp}${p.resources.Q ? ' · 祝 ' + p.resources.Q : ''}</span><span class="resources">${Object.entries(BASE_RESOURCE_NAMES).filter(([k]) => k !== 'Q').map(([k, name]) => `<span>${name} ${p.resources[k]}</span>`).join('')}</span><span class="equipment-line">${p.shields.map(s => EQUIPMENT[s.type].name).join(' · ') || (p.connected ? '暂无装备' : '暂时离线')}</span><span class="seat-effects">${statusBadges(room, p)}</span>${effects.length ? `<span class="combat-feedback" role="status">${effects.map(f => `<span class="combat-fx ${f.kind}" data-feedback="${f.id}">${esc(f.text)}</span>`).join('')}</span>` : ''}${fx.length ? `<span class="punch-fx-layer" aria-hidden="true">${fx.map(f => f.kind === 'stuck' ? `<span class="punch-fx stuck" data-punch="${f.id}" data-punch-stuck="${f.id}">${fxArt(f.image, PROJECTILE_FX.flyingKnife.glyph)}</span>` : `<span class="punch-fx ${f.kind}" data-punch="${f.id}">${punchArt(f.kind)}</span>`).join('')}</span>` : ''}</button>`;
   }).join('');
 }
 function detail(m) {
@@ -303,7 +375,7 @@ function positionFlights() {
 }
 function render() {
   if (composing) return;
-  const stable = JSON.stringify([data?.self, data?.rooms, data?.room, ui, token ? true : false, busy]);
+  const stable = JSON.stringify([data?.self, data?.rooms, data?.room, ui, token === accountSession ? 'account' : !!token, accountsEnabled, busy]);
   if (stable === key) return; key = stable;
   const focused = app.contains(document.activeElement) ? document.activeElement : null;
   const controlKey = el => el.id ? `#${el.id}` : el.form?.id && el.name ? `#${el.form.id} [name="${el.name}"]` : null;
@@ -315,6 +387,11 @@ function render() {
   app.innerHTML = !token || !data ? home() : data.room ? roomPage(data.room) : lobby();
   for (const [selector, value] of drafts) if (selector && $(selector)) $(selector).value = value;
   $('#user-button').classList.toggle('hidden', !data?.self); $('#user-button').textContent = data?.self?.name || '';
+  for (const kind of ['login', 'register']) {
+    const link = $('#nav-account-' + kind);
+    link.classList.toggle('hidden', !accountsEnabled || !data?.self || token === accountSession || !!data.room);
+    link.href = accountHref(kind);
+  }
   for (const [selector, top] of scroll) if ($(selector)) $(selector).scrollTop = top;
   const restore = focus?.selector ? $(focus.selector) : null;
   if (restore) { restore.focus({ preventScroll: true }); if (focus.start != null) restore.setSelectionRange(focus.start, focus.end); }
@@ -362,7 +439,19 @@ async function perform(action) {
 document.addEventListener('submit', event => {
   if (!event.target.matches('#login,#create,#join,#blessing')) return;
   event.preventDefault(); const form = event.target, fields = new FormData(form);
-  if (form.id === 'login') return perform(async () => { const result = await api('/api/session', { name: fields.get('name') }); token = result.token; sessionStorage.setItem('bigarm-token', token); receive(result); const invite = new URL(location.href).searchParams.get('room'); if (invite) await api('/api/rooms/join', { roomId: invite }); });
+  if (form.id === 'login') return perform(async () => {
+    const input = form.elements.name, name = input.value.trim();
+    if (!name) { input.value = ''; input.reportValidity(); return; }
+    const button = form.querySelector('button');
+    button.disabled = true;
+    try {
+      const result = await api('/api/session', { name });
+      token = result.token; sessionStorage.setItem('bigarm-token', token); receive(result);
+      if (modal.contains(form)) modal.close();
+      const invite = new URL(location.href).searchParams.get('room');
+      if (invite) await api('/api/rooms/join', { roomId: invite });
+    } finally { button.disabled = false; }
+  });
   if (form.id === 'create') return perform(() => api('/api/rooms/create', { name: fields.get('name'), capacity: Number(fields.get('capacity')) }));
   if (form.id === 'join') return perform(() => api('/api/rooms/join', { roomId: fields.get('roomId') }));
   if (form.id === 'blessing') return perform(() => api('/api/game/choice', { round: data.room.round, requestId: data.room.pending.id, answer: Object.fromEntries([...fields].map(([k, v]) => [k, Number(v)])) }));
@@ -370,6 +459,7 @@ document.addEventListener('submit', event => {
 document.addEventListener('click', event => {
   const button = event.target.closest('[data-act]'); if (!button || button.disabled) return;
   const { act, id } = button.dataset, room = data?.room;
+  if (act === 'guest-login') return showGuestLogin();
   if (act === 'rules') return showRules();
   if (act === 'stock') return showStock();
   if (act === 'join') return perform(() => api('/api/rooms/join', { roomId: id }));
@@ -390,6 +480,7 @@ document.addEventListener('click', event => {
   if (act === 'move') {
     if (room?.phase !== 'selecting' || room.ownAction || !legalMoves(room).some(m => m.id === id)) return;
     ui.move = id; ui.targets = []; ui.search = '';
+    loadMoveImage(id);
     if (modal.open && modal.dataset.kind === 'available') modal.close();
     const others = room.players.filter(p => p.hp > 0 && !p.left && p.id !== data.self.id);
     if (others.length === 1 && ['single', 'dual', 'splash'].includes(MOVES[id].target)) ui.targets = [others[0].id];
@@ -415,7 +506,13 @@ document.addEventListener('click', event => {
   if (act === 'copy') { if (!navigator.clipboard) toast('请长按或选中链接复制。'); else navigator.clipboard.writeText($('.invite-field').value).then(() => toast('邀请链接已复制。')).catch(() => toast('请长按或选中链接复制。')); return; }
   if (act === 'history') { show(`<h2>战况记录</h2><div class="log-list">${room.history.length ? room.history.map(h => `<article class="log-entry"><h3>第 ${h.gameNumber} 局 · 回合 ${h.round}</h3>${h.logs.map(l => `<p>${esc(l.text)}</p>`).join('')}${h.damage.length ? `<p class="accent">最终伤害：${h.damage.map(d => `${esc(nameOf(d.target))} −${d.amount - d.blessing}`).join(' · ')}</p>` : ''}</article>`).join('') : '<p class="fine">第一回合后会在这里记录每一次判定。</p>'}</div>`); return; }
   if (act === 'scores') { show(`<h2>本房间胜场榜</h2>${room.leaderboard.map(p => `<div class="score-row"><b>${esc(p.name)}</b><span>${p.wins} 胜 / ${p.games} 局</span></div>`).join('')}`); return; }
-  if (act === 'logout') return perform(async () => { if (room) await api('/api/rooms/leave', {}); token = null; data = null; sessionStorage.removeItem('bigarm-token'); modal.close(); });
+  if (act === 'logout') return perform(async () => {
+    if (token === accountSession) {
+      const result = await api('/auth/logout', {});
+      if (!result.revoked) toast('已退出大臂。暂未能通知账号中心，可在主站退出所有设备。');
+    } else if (room) await api('/api/rooms/leave', {});
+    token = null; data = null; sessionStorage.removeItem('bigarm-token'); modal.close();
+  });
 });
 document.addEventListener('input', event => {
   if (event.target.id === 'move-search') { ui.search = event.target.value; if (!event.isComposing) render(); }
@@ -437,9 +534,36 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Enter') { event.preventDefault(); $('#move-results button')?.click(); }
 });
 $('#rules-button').addEventListener('click', () => showRules());
-$('#user-button').addEventListener('click', () => show(`<h2>${esc(data.self.name)}</h2><p class="fine">刷新保留同一标签页身份，新标签页可以作为另一个玩家。</p><button class="secondary-button" data-act="logout">${data.room ? '离开房间并' : ''}更换临时昵称</button>`));
+$('#user-button').addEventListener('click', () => show(token === accountSession
+  ? `<h2>${esc(data.self.name)}</h2><p class="fine">已登录玄天账号，已完成的联机对局会记录到账号中心。</p><button class="secondary-button" data-act="logout">${data.room ? '离开房间并' : ''}退出大臂登录</button>`
+  : `<h2>${esc(data.self.name)}</h2><p class="fine">刷新保留同一标签页身份，新标签页可以作为另一个玩家。</p><button class="secondary-button" data-act="logout">${data.room ? '离开房间并' : ''}更换临时昵称</button>`));
 $('#close-modal').addEventListener('click', () => modal.close());
 window.addEventListener('resize', positionSeats); setInterval(countdown, 250);
 render(); connected(true);
-if (token) { try { const result = await api('/api/session', { token }); receive(result); const invite = new URL(location.href).searchParams.get('room'); if (invite && !result.room) { try { await api('/api/rooms/join', { roomId: invite }); await refresh(); } catch (e) { toast(e.message); } } } catch { token = null; sessionStorage.removeItem('bigarm-token'); render(); } }
+const params = new URLSearchParams(location.search);
+if (params.get('account') === 'failed') {
+  params.delete('account'); history.replaceState({}, '', location.pathname + (params.size ? '?' + params : ''));
+  toast('玄天账号登录未完成，请重试。');
+}
+const guest = token;
+async function resumeIdentity(body) {
+  const result = await api('/api/session', body);
+  token = result.account ? accountSession : result.token;
+  if (result.account) sessionStorage.removeItem('bigarm-token');
+  receive(result);
+  const invite = params.get('room');
+  if (invite && !result.room) {
+    try { await api('/api/rooms/join', { roomId: invite }); await refresh(); } catch (e) { toast(e.message); }
+  }
+}
+try {
+  const status = await fetch('/auth/session', { signal: AbortSignal.timeout(3000) }).then(res => res.json());
+  accountsEnabled = status.enabled; render();
+  if (status.signedIn && !data && !busy) await resumeIdentity({ account: true });
+} catch (e) { if (accountsEnabled) toast(e.message); }
+if (guest && !data && !busy) {
+  token = guest;
+  try { await resumeIdentity({ token }); }
+  catch { token = null; sessionStorage.removeItem('bigarm-token'); render(); }
+}
 polling();
