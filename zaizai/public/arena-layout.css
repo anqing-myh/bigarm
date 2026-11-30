@@ -1,3 +1,7 @@
+.site-header .more-games{white-space:nowrap}
+@media(max-width:640px){
+  .site-header .user-button{max-width:72px}
+}
 .in-room .site-header{height:56px;max-width:none;padding-inline:clamp(12px,2.5vw,36px)}
 .in-room .site-footer{display:none}
 .in-room #app{max-width:none;height:calc(100dvh - 56px);min-height:0;margin:0;padding:0 16px}
