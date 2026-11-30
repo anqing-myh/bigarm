@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { createGameAccount, rosterFor, duplicateAccountSeat } from '../../game-account/index.mjs';
 import { MOVES, EQUIPMENT, RESOURCE_NAMES, RULE_VERSION, createPlayer, createMatch, validateAction, beginRound, resumeRound, ongoingTargetsRemain } from '../rules/engine.js';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
@@ -23,6 +24,20 @@ export function createServer(options = {}) {
   const choiceMs = options.choiceMs ?? Number(process.env.CHOICE_MS || 45000);
   const disconnectMs = options.disconnectMs ?? Number(process.env.DISCONNECT_MS || 60000);
   const sessions = new Map(), rooms = new Map(); let revision = 0;
+  function createSession(name) {
+    if (sessions.size >= 10000) fail('当前临时身份已满。');
+    const session = { id: randomUUID(), token: randomBytes(32).toString('hex'), name, roomId: null, streams: new Set(), rates: [], lastSeen: Date.now() };
+    sessions.set(session.token, session);
+    return session;
+  }
+  const accounts = createGameAccount('bigarm', {
+    ...options.account, sessions, createSession,
+    closeSession(session) {
+      leave(session);
+      for (const stream of session.streams) stream.end();
+      broadcast();
+    }
+  });
   function timer(room, ms, callback) {
     clearTimeout(room.timer); room.deadline = Date.now() + ms;
     room.timer = setTimeout(() => { if (rooms.has(room.id)) { callback(); broadcast(); } }, ms);
@@ -49,6 +64,7 @@ export function createServer(options = {}) {
   function takeSeat(room, session) {
     if (playing(room)) fail('本局尚未结束，只能观战。');
     if (active(room).length >= room.capacity) fail('参赛座位已满，可以继续观战。');
+    if (duplicateAccountSeat(session, active(room), sessions)) fail('这个玄天账号已经在本房间参赛。');
     room.members = active(room);
     const seat = Array.from({ length: 10 }, (_, i) => i).find(i => !room.members.some(m => m.seat === i));
     const member = { id: session.id, name: session.name, seat, ready: false, connected: true, left: false };
@@ -70,6 +86,7 @@ export function createServer(options = {}) {
     if (room.lastMatch?.gameNumber === room.gameNumber) return;
     room.lastMatch = { gameNumber: room.gameNumber, winnerId, winnerName: room.members.find(m => m.id === winnerId)?.name || null };
     for (const m of room.members) { scoreMember(room, m); room.scores[m.id].games++; if (m.id === winnerId) room.scores[m.id].wins++; }
+    accounts.report(room.matchId, room.roster, winnerId, room.result.round);
   }
   function nextRound(room) {
     room.phase = 'selecting'; room.actions = {}; room.job = null; room.result = null;
@@ -84,6 +101,10 @@ export function createServer(options = {}) {
     room.members = members.sort((a, b) => a.seat - b.seat);
     room.match = createMatch(members.map(m => createPlayer(m.id, m.name, m.seat)));
     room.gameNumber++; room.lastMatch = null;
+    if (accounts.enabled) {
+      room.matchId = randomUUID();
+      room.roster = rosterFor(members, sessions);
+    }
     for (const m of members) m.ready = false;
     nextRound(room);
   }
@@ -151,22 +172,27 @@ export function createServer(options = {}) {
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'");
     try {
       const url = new URL(req.url, 'http://localhost');
+      if (url.pathname.startsWith('/auth/') && await accounts.handle(req, res, url)) return;
       if (url.pathname === '/api/health') return json(res, 200, { ok: true, game: 'bigarm', version: RULE_VERSION });
       if (url.pathname === '/api/rules' && req.method === 'GET') return json(res, 200, { moves: MOVES, equipment: EQUIPMENT, resourceNames: RESOURCE_NAMES, version: RULE_VERSION });
       if (req.method === 'POST' && req.headers.origin && ![`http://${req.headers.host}`, `https://${req.headers.host}`].includes(req.headers.origin)) return json(res, 403, { error: '不允许跨站操作。' });
       if (url.pathname === '/api/session' && req.method === 'POST') {
-        const body = await bodyOf(req); let session = sessions.get(body.token);
+        const body = await bodyOf(req);
+        let session = body.account === true ? accounts.getSession(req) : sessions.get(body.token);
+        if (body.account === true && !session) return json(res, 401, { error: '请重新登录玄天账号。' });
+        if (session?.account && body.account !== true) return json(res, 401, { error: '请重新登录玄天账号。' });
+        if (session?.account && !await accounts.requireCurrent(session, res)) return;
         if (!session) {
           const name = clean(body.name, 12); if (!name) fail('请输入临时昵称。');
-          if (sessions.size >= 10000) fail('当前临时身份已满。');
-          session = { id: randomUUID(), token: randomBytes(32).toString('hex'), name, roomId: null, streams: new Set(), rates: [], lastSeen: Date.now() };
-          sessions.set(session.token, session);
+          session = createSession(name);
         }
-        session.lastSeen = Date.now(); return json(res, 200, { token: session.token, ...snapshot(session) });
+        session.lastSeen = Date.now(); return json(res, 200, { ...(session.account ? { account: true } : { token: session.token }), ...snapshot(session) });
       }
       if (url.pathname.startsWith('/api/')) {
         const token = url.pathname === '/api/events' ? url.searchParams.get('token') : req.headers.authorization?.replace(/^Bearer /, '');
-        const session = sessions.get(token); if (!session) return json(res, 401, { error: '身份已过期，请重新进入。' });
+        const guest = sessions.get(token);
+        const session = token !== undefined && token !== null ? (guest?.account ? null : guest) : accounts.getSession(req);
+        if (!session) return json(res, 401, { error: '身份已过期，请重新进入。' });
         session.lastSeen = Date.now();
         const existing = rooms.get(session.roomId), member = existing?.members.find(m => m.id === session.id && !m.left) || existing?.spectators.find(s => s.id === session.id);
         if (member) member.connected = true;
@@ -183,7 +209,11 @@ export function createServer(options = {}) {
         if (req.method !== 'POST') return json(res, 404, { error: '接口不存在。' });
         session.rates = session.rates.filter(t => t > Date.now() - 10000);
         if (session.rates.length >= 50) return json(res, 429, { error: '操作过快，请稍候。' });
-        session.rates.push(Date.now()); const body = await bodyOf(req); let room = rooms.get(session.roomId);
+        session.rates.push(Date.now()); const body = await bodyOf(req);
+        if (session.account?.revoked) return json(res, 401, { error: '账号登录已失效。' });
+        if (session.account && ['/api/rooms/create', '/api/rooms/join', '/api/rooms/participate', '/api/rooms/ready'].includes(url.pathname) &&
+            !await accounts.requireCurrent(session, res)) return;
+        let room = rooms.get(session.roomId);
         switch (url.pathname) {
           case '/api/rooms/create': {
             if (room) fail('请先退出当前房间。');
@@ -254,11 +284,11 @@ export function createServer(options = {}) {
     let changed = false;
     for (const session of sessions.values()) {
       if (session.roomId && !session.streams.size && Date.now() - session.lastSeen > disconnectMs) { leave(session); changed = true; }
-      if (!session.roomId && !session.streams.size && Date.now() - session.lastSeen > 86400000) sessions.delete(session.token);
+      if (!session.account && !session.roomId && !session.streams.size && Date.now() - session.lastSeen > 86400000) sessions.delete(session.token);
     }
     if (changed) broadcast();
   }, Math.min(disconnectMs, 1000)); cleanup.unref();
-  server.on('close', () => { clearInterval(cleanup); for (const room of rooms.values()) clearTimeout(room.timer); for (const session of sessions.values()) for (const stream of session.streams) stream.end(); });
+  server.on('close', () => { accounts.close(); clearInterval(cleanup); for (const room of rooms.values()) clearTimeout(room.timer); for (const session of sessions.values()) for (const stream of session.streams) stream.end(); });
   return server;
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

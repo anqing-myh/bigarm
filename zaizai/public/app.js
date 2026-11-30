@@ -14,6 +14,9 @@ let moves = FALLBACK_MOVES;
 let reflectable = [];
 let resourceNames = {energy:'仔',hammers:'锤',shields:'圣盾',guards:'防'};
 let token = sessionStorage.getItem('zaizai-token');
+const accountSession = Symbol('account session');
+let accountsEnabled = false;
+const identityHeaders = () => token && token !== accountSession ? { Authorization: `Bearer ${token}` } : {};
 let self = null;
 let state = {rooms:[],room:null};
 let tutorial = null;
@@ -59,10 +62,10 @@ function toast(message) {
   clearTimeout(toastTimer); toastTimer=setTimeout(()=>$('#toast').classList.remove('visible'),3500);
 }
 async function api(route, body) {
-  const res = await fetch(`/api${route}`, {method:body===undefined?'GET':'POST', headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});
+  const res = await fetch(`/api${route}`, {method:body===undefined?'GET':'POST', headers:{'Content-Type':'application/json',...identityHeaders()},...(body===undefined?{}:{body:JSON.stringify(body)})});
   const data=await res.json();
   if (!res.ok) {
-    if(res.status===401) { token=null; sessionStorage.removeItem('zaizai-token'); events?.close(); self=null; tutorial=null; render(); }
+    if(res.status===401) { token=null; sessionStorage.removeItem('zaizai-token'); events?.close(); self=null; state={rooms:[],room:null}; tutorial=null; render(); }
     throw new Error(data.error || '连接失败，请重试。');
   }
   return data;
@@ -133,10 +136,10 @@ async function sendEmote(text) {
   } catch(error) {toast(error.message);}
   finally {ui.emoteBusy=false;patchEmotes();}
 }
-async function login(name) {
-  const data=await api('/session',{name,token});
-  token=data.token;self=data.self;moves=data.moves;reflectable=data.reflectable;resourceNames=data.resourceNames;
-  sessionStorage.setItem('zaizai-token',token);
+async function login(name, account = false) {
+  const data=await api('/session',account ? {account:true} : {name,token:typeof token==='string'?token:null});
+  token=data.account?accountSession:data.token;self=data.self;moves=data.moves;reflectable=data.reflectable;resourceNames=data.resourceNames;
+  if(data.account)sessionStorage.removeItem('zaizai-token');else sessionStorage.setItem('zaizai-token',token);
   const usePolling = location.hostname.endsWith('.trycloudflare.com');
   events?.close();
   acceptState(await api(usePolling?'/state?poll=1':'/state'));
@@ -147,8 +150,8 @@ async function login(name) {
     events={close(){closed=true;clearTimeout(timer);controller.abort();}};
     const poll=async()=>{
       try {
-        const response=await fetch('/api/state?poll=1',{headers:{Authorization:`Bearer ${token}`},signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]),cache:'no-store'});
-        if(response.status===401){events.close();token=null;self=null;sessionStorage.removeItem('zaizai-token');render();return;}
+        const response=await fetch('/api/state?poll=1',{headers:identityHeaders(),signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]),cache:'no-store'});
+        if(response.status===401){events.close();token=null;self=null;state={rooms:[],room:null};sessionStorage.removeItem('zaizai-token');render();return;}
         if(!response.ok)throw new Error('State request failed');
         const next=await response.json();
         if(!closed){
@@ -163,10 +166,13 @@ async function login(name) {
     poll();
     return;
   }
-  events=new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
+  events=new EventSource(token===accountSession?'/api/events':`/api/events?token=${encodeURIComponent(token)}`);
   events.addEventListener('state',event=>{try{acceptState(JSON.parse(event.data));}catch(e){console.error(e);}});
   events.onopen=()=>setConnection(true);
-  events.onerror=()=>setConnection(false);
+  events.onerror=()=>{
+    setConnection(false);
+    if(token===accountSession&&events.readyState===EventSource.CLOSED)void api('/state').catch(()=>{});
+  };
 }
 function setConnection(connected) {
   $('#connection').classList.toggle('offline',!connected);
@@ -269,6 +275,11 @@ function render() {
     try{el.setSelectionRange(selectionStart,selectionEnd);}catch{}
   }
   $('#user-button').classList.toggle('hidden',!self);
+  for(const kind of ['login','register']) {
+    const link=$('#account-'+kind), room=new URLSearchParams(location.search).get('room');
+    link.classList.toggle('hidden',!accountsEnabled||token===accountSession||!!state.room||!!tutorial);
+    link.href='/auth/'+kind+(room?'?'+new URLSearchParams({room}):'');
+  }
   $('#user-button').innerHTML=self?`<span class="tiny-avatar">${avatar(0)}</span><span>${esc(self.name)}</span>`:'';
   document.title=state.room?`${state.room.name} · 仔仔竞技场`:'仔仔 · ZAIZAI ARENA';
   tick();
@@ -533,8 +544,16 @@ document.addEventListener('click',async event=>{
   if(act==='submit-action')return command('/game/action',{round:state.room.round,move:ui.move,target:ui.target,reflect:ui.reflect});
   if(act==='interrupt')return command('/game/interrupt',{round:state.room.round,target:ui.interruptTarget});
   if(act==='signout'){
-    if(state.room)await command('/rooms/leave');
-    if(state.room)return;
+    if(token===accountSession){
+      try {
+        const res=await fetch('/auth/logout',{method:'POST'});
+        if(!res.ok)throw new Error('退出失败，请重试。');
+        if(!(await res.json()).revoked)toast('已退出仔仔。暂未能通知账号中心，可在主站退出所有设备。');
+      }catch(e){toast(e.message);return;}
+    }else{
+      if(state.room)await command('/rooms/leave');
+      if(state.room)return;
+    }
     events?.close();token=null;self=null;tutorial=null;sessionStorage.removeItem('zaizai-token');state={rooms:[],room:null};dialog.close();render();
   }
 });
@@ -565,7 +584,9 @@ document.addEventListener('focusout',()=>{
     if(deferredRender&&!document.activeElement?.matches('select')){deferredRender=false;render();}
   },0);
 });
-$('#user-button').addEventListener('click',()=>openModal(`${modalHeader('TEMPORARY IDENTITY','这一局，你是 '+esc(self.name))}<p class="modal-description">无需账号。昵称只用于对局展示，刷新页面可以重连。每个浏览器标签页使用独立的临时身份。</p><button class="secondary-button full-width" data-act="signout">${state.room?'退出房间并更换昵称':'更换临时昵称'} ${icon('arrow',17)}</button>`));
+$('#user-button').addEventListener('click',()=>openModal(token===accountSession
+  ? `${modalHeader('XUANTIAN ACCOUNT',esc(self.name))}<p class="modal-description">已登录玄天账号，已完成的联机对局会记录到账号中心。</p><button class="secondary-button full-width" data-act="signout">${state.room?'退出房间并退出登录':'退出仔仔登录'}</button>`
+  : `${modalHeader('TEMPORARY IDENTITY','这一局，你是 '+esc(self.name))}<p class="modal-description">无需账号。昵称只用于对局展示，刷新页面可以重连。每个浏览器标签页使用独立的临时身份。</p><button class="secondary-button full-width" data-act="signout">${state.room?'退出房间并更换昵称':'更换临时昵称'} ${icon('arrow',17)}</button>`));
 dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();}});
 function tick(){
   const emoteRemaining=Math.max(0,Math.ceil((emoteReadyAt-Date.now())/1000));
@@ -579,4 +600,21 @@ function tick(){
 setInterval(tick,200);
 rulesReady=api('/rules').then(data=>{moves=data.moves;reflectable=data.reflectable;resourceNames=data.resourceNames;}).catch(error=>{console.error(error);});
 render();
-if(token)login().catch(e=>{token=null;self=null;sessionStorage.removeItem('zaizai-token');render();toast(e.message);});
+async function restoreIdentity(){
+  const params=new URLSearchParams(location.search);
+  if(params.get('account')==='failed'){
+    params.delete('account');history.replaceState({},'',location.pathname+(params.size?'?'+params:''));
+    toast('玄天账号登录未完成，请重试。');
+  }
+  const guest=token;
+  try{
+    const status=await fetch('/auth/session',{signal:AbortSignal.timeout(3000)}).then(res=>res.json());
+    accountsEnabled=status.enabled;render();
+    if(status.signedIn&&!self){await login(undefined,true);return;}
+  }catch(e){if(accountsEnabled)toast(e.message);}
+  if(guest&&!self){
+    token=guest;
+    try{await login();}catch(e){token=null;self=null;sessionStorage.removeItem('zaizai-token');render();toast(e.message);}
+  }
+}
+restoreIdentity();

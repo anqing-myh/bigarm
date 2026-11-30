@@ -42,7 +42,7 @@ main() {
         PATH="$(dirname -- "$node_bin"):$PATH" npm ci --omit=dev
     fi
     echo 'Running rule and HTTP tests before restart...'
-    runuser -u www -- "$node_bin" --test test/game.test.js test/server.test.js test/results.test.js test/arena-fx.test.js
+    runuser -u www -- "$node_bin" --test test/game.test.js test/server.test.js test/results.test.js test/arena-fx.test.js test/account.test.js
     echo 'Tests passed. Restarting clears the in-memory rooms and scores of this game.'
     systemctl restart "$service"
     for ((attempt=1; attempt<=15; attempt++)); do
