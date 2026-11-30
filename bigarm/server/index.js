@@ -240,7 +240,7 @@ export function createServer(options = {}) {
       }
       if (url.pathname.startsWith('/fx/')) {
         const name = path.basename(url.pathname);
-        if (!/^basic-[bzfysc]\.png$/.test(name)) return json(res, 404, { error: '页面不存在。' });
+        if (!/^(basic-[bzfysc]|fireWheel|flyingKnife|dart)\.png$/.test(name)) return json(res, 404, { error: '页面不存在。' });
         const data = await readFile(path.join(publicDir, 'fx', name));
         res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
         return res.end(req.method === 'HEAD' ? undefined : data);
