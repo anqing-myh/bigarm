@@ -30,9 +30,11 @@ export function accountTests(game, createServer) {
       const first = session.profileVisitId;
       const roster = [{ id: 'p1', userId: 'a', visitId: first }];
       const result = { roomName: room.name, gameNumber: 1, endedAt: midnight + 100, participants: [{ name: 'A', hp: 1 }] };
-      store.record('match1', roster, 'p1', 3, result);
-      store.record('match1', roster, 'p1', 3, result);
-      store.record('match2', roster, 'p2', 4, { ...result, gameNumber: 2, endedAt: midnight + 200 });
+      const wins = roster.map(p => ({ ...p, outcome: 'win', ratingDelta: 16 }));
+      store.record('match1', wins, 3, result);
+      store.record('match1', wins, 3, result);
+      store.record('match2', roster.map(p => ({ ...p, outcome: 'loss', ratingDelta: -10 })), 4,
+        { ...result, gameNumber: 2, endedAt: midnight + 200 });
       store.exit(session, midnight + 300);
       store.enter(session, room, midnight + 400);
       const second = session.profileVisitId;
@@ -42,11 +44,11 @@ export function accountTests(game, createServer) {
       store = null;
       store = createProfileStore(dir, game);
       const summary = store.overview(session);
-      assert.deepEqual(summary.visits.map(v => [v.id, v.games, v.wins, v.exitedAt, v.interrupted]), [
-        [second, 0, 0, null, 1], [first, 2, 1, midnight + 300, 0]
+      assert.deepEqual(summary.visits.map(v => [v.id, v.games, v.wins, v.exitedAt, v.interrupted, v.ratingDelta]), [
+        [second, 0, 0, null, 1, 0], [first, 2, 1, midnight + 300, 0, 6]
       ]);
       const { matches } = store.visit('a', first, 0);
-      assert.deepEqual(matches.map(m => [m.gameNumber, m.outcome]), [[2, 'loss'], [1, 'win']]);
+      assert.deepEqual(matches.map(m => [m.gameNumber, m.outcome, m.ratingDelta]), [[2, 'loss', -10], [1, 'win', 16]]);
       assert.deepEqual(matches[0].participants, [{ name: 'A', hp: 1 }]);
     } finally { store?.close(); await rm(dir, { recursive: true, force: true }); }
   });
@@ -76,6 +78,10 @@ export function accountTests(game, createServer) {
           return expired && req.headers.Authorization === 'Bearer access1' || rejectRefresh ? forbidden() : ok({ user, client_id: game });
         }
         assert.equal(req.headers.Authorization, basic);
+        if (game === 'zaizai' && url.pathname === '/api/game/zaizai/players/' + user.id) {
+          assert.equal(req.method, 'GET');
+          return ok({ initialRating: 1200, user, seasons: [] });
+        }
         assert.equal(req.method, 'POST');
         assert.equal(req.headers['Content-Type'], 'application/json');
         const body = JSON.parse(req.body);
@@ -188,7 +194,7 @@ export function accountTests(game, createServer) {
     const overview = await profile();
     assert.equal(overview.game, game);
     assert.equal(overview.loginDays, 1);
-    assert.equal(overview.ladder, null);
+    assert.equal(overview.ladder, game === 'zaizai' ? 1200 : null);
     assert.deepEqual(overview.modes.map(m => [m.id, m.games, m.wins]), [['room', 1, 1], ['matching', 0, 0]]);
     if (game === 'zaizai') {
       const visit = overview.visits[0];

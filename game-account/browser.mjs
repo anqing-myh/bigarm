@@ -29,16 +29,16 @@ try {
         signedIn = false;
         return route.fulfill({ json: { ok: true, revoked: true } });
       });
-      const match = { roomName: '测试房', gameNumber: 1, rounds: 2, outcome: 'win', endedAt: Date.now() };
+      const match = { roomName: '测试房', gameNumber: 1, rounds: 2, outcome: 'win', endedAt: Date.now(), ratingDelta: 16 };
       await context.route('**/auth/profile', route => route.fulfill({ json: {
-        game, name: self.name, loginDays: 2, ladder: null, inRoom: false,
+        game, name: self.name, loginDays: 2, ladder: game === 'zaizai' ? 1206 : null, inRoom: false,
         modes: [{ id: 'room', name: '好友房间', available: true, games: 2, wins: 1, losses: 1, draws: 0 },
           { id: 'matching', name: '匹配', available: false, games: 0, wins: 0, losses: 0, draws: 0 }],
-        visits: game === 'zaizai' ? [{ id: 'visit', roomName: '测试房', games: 2, wins: 1, losses: 1, draws: 0, enteredAt: Date.now(), exitedAt: Date.now() }] : null,
+        visits: game === 'zaizai' ? [{ id: 'visit', roomName: '测试房', games: 2, wins: 1, losses: 1, draws: 0, ratingDelta: 6, enteredAt: Date.now(), exitedAt: Date.now() }] : null,
         matches: [match, { ...match, gameNumber: 2, outcome: 'loss' }]
       } }));
       await context.route('**/auth/profile/visit?*', route => route.fulfill({ json: {
-        matches: [match, { ...match, gameNumber: 2, outcome: 'loss' }], hasMore: false
+        matches: [match, { ...match, gameNumber: 2, outcome: 'loss', ratingDelta: -10 }], hasMore: false
       } }));
       await context.route('**/api/session', route => {
         if (!route.request().postDataJSON().account) return route.continue();
@@ -65,6 +65,29 @@ try {
       assert.equal(await page.evaluate(game => sessionStorage.getItem(game + '-token'), game), null);
       await page.reload();
       await page.locator('#user-button').filter({ hasText: self.name }).waitFor();
+      if (game === 'zaizai') {
+        let boardFails = true;
+        await context.route('**/auth/leaderboard', route => boardFails
+          ? route.fulfill({ status: 503, json: { error: 'unavailable' } })
+          : route.fulfill({ json: { players: Array.from({ length: 100 }, (_, i) =>
+            ({ name: i === 0 ? '<b>' + 'LongName'.repeat(12) + '</b>' : '玩家 ' + i, rating: 1350 - i })) } }));
+        await page.getByRole('link', { name: '天梯排行榜' }).click();
+        await page.waitForURL('**/leaderboard');
+        await page.getByText('排行榜暂时不可用，请稍后重试。').waitFor();
+        boardFails = false;
+        await page.getByRole('button', { name: '重试' }).click();
+        await page.locator('#ladder-rows tr').last().waitFor();
+        assert.equal(await page.locator('#ladder-rows tr').count(), 100);
+        assert.equal(await page.locator('#ladder-rows tr:first-child td:last-child').textContent(), '1350');
+        assert.equal(await page.locator('#ladder-rows b').count(), 0);
+        for (const width of [320, 360, 1440]) {
+          await page.setViewportSize({ width, height: 800 });
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'leaderboard fits at ' + width);
+        }
+        await page.setViewportSize({ width: 360, height: 800 });
+        await page.getByRole('link', { name: /返回大厅/ }).click();
+        await page.locator('#user-button').filter({ hasText: self.name }).waitFor();
+      }
       await page.locator('#user-button').click();
       await page.waitForURL('**/profile');
       await page.getByText('2 天').waitFor();
@@ -74,7 +97,13 @@ try {
       assert.equal(await page.locator('html').getAttribute('data-game'), game);
       assert.doesNotMatch(await page.locator('main').innerText(), /北京时间去重|上线后开始统计/);
       if (game === 'zaizai') {
+        assert.equal(await page.locator('#rating').textContent(), '1206');
+        assert.equal(await page.getByText('天梯 +6', { exact: true }).evaluate(el => getComputedStyle(el).color), 'rgb(255, 146, 146)');
         await page.getByText(/进入：.*退出：/).click();
+        const gain = page.getByText('天梯 +16', { exact: true }), drop = page.getByText('天梯 −10', { exact: true });
+        await gain.waitFor();
+        assert.equal(await gain.evaluate(el => getComputedStyle(el).color), 'rgb(255, 146, 146)');
+        assert.equal(await drop.evaluate(el => getComputedStyle(el).color), 'rgb(156, 200, 255)');
       }
       const win = page.getByText('胜利', { exact: true }), loss = page.getByText('失败', { exact: true });
       await win.waitFor();

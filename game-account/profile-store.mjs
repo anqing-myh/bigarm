@@ -23,25 +23,28 @@ export function createProfileStore(directory, gameId) {
       user_id TEXT NOT NULL, match_id TEXT NOT NULL, mode TEXT NOT NULL, visit_id TEXT REFERENCES room_visits(id),
       room_name TEXT NOT NULL, game_number INTEGER NOT NULL, rounds INTEGER NOT NULL,
       outcome TEXT NOT NULL, winner_name TEXT, ended_at INTEGER NOT NULL, participants TEXT NOT NULL,
+      rating_delta INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (user_id, match_id)
     );
     CREATE INDEX IF NOT EXISTS results_by_user ON match_results (user_id, mode, ended_at DESC);
     CREATE INDEX IF NOT EXISTS results_by_visit ON match_results (visit_id, ended_at DESC);
     UPDATE room_visits SET interrupted = 1 WHERE exited_at IS NULL AND interrupted = 0;
   `);
+  const resultColumns = new Set(db.prepare('PRAGMA table_info(match_results)').all().map(column => column.name));
+  if (!resultColumns.has('rating_delta')) db.exec('ALTER TABLE match_results ADD COLUMN rating_delta INTEGER NOT NULL DEFAULT 0');
   const markDay = db.prepare('INSERT OR IGNORE INTO login_days VALUES (?, ?)');
   const countDays = db.prepare('SELECT COUNT(*) AS count FROM login_days WHERE user_id = ?');
   const enter = db.prepare('INSERT INTO room_visits (id,user_id,room_id,room_name,entered_at) VALUES (?,?,?,?,?)');
   const exit = db.prepare('UPDATE room_visits SET exited_at = ? WHERE id = ? AND exited_at IS NULL');
-  const insertResult = db.prepare(`INSERT OR IGNORE INTO match_results VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+  const insertResult = db.prepare(`INSERT OR IGNORE INTO match_results (user_id,match_id,mode,visit_id,room_name,game_number,rounds,outcome,winner_name,ended_at,participants,rating_delta) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
   const totals = db.prepare(`SELECT mode, COUNT(*) AS games, SUM(outcome = 'win') AS wins,
     SUM(outcome = 'loss') AS losses, SUM(outcome = 'draw') AS draws FROM match_results WHERE user_id = ? GROUP BY mode`);
   const fields = `match_id AS id, room_name AS roomName, game_number AS gameNumber, rounds, outcome,
-    winner_name AS winnerName, ended_at AS endedAt, participants`;
+    winner_name AS winnerName, ended_at AS endedAt, participants, rating_delta AS ratingDelta`;
   const readMatch = row => ({ ...row, participants: JSON.parse(row.participants) });
   const recent = db.prepare(`SELECT ${fields} FROM match_results WHERE user_id = ? AND mode = ? ORDER BY ended_at DESC, rowid DESC LIMIT 20`);
   const visits = db.prepare(`SELECT v.id, v.room_id AS roomId, v.room_name AS roomName, v.entered_at AS enteredAt,
-    v.exited_at AS exitedAt, v.interrupted, COUNT(r.match_id) AS games, COALESCE(SUM(r.outcome = 'win'),0) AS wins,
+    v.exited_at AS exitedAt, v.interrupted, COUNT(r.match_id) AS games, COALESCE(SUM(r.rating_delta),0) AS ratingDelta, COALESCE(SUM(r.outcome = 'win'),0) AS wins,
     COALESCE(SUM(r.outcome = 'loss'),0) AS losses, COALESCE(SUM(r.outcome = 'draw'),0) AS draws
     FROM (SELECT rowid AS seq, * FROM room_visits WHERE user_id = ? ORDER BY entered_at DESC, rowid DESC LIMIT 20) v
     LEFT JOIN match_results r ON r.visit_id = v.id GROUP BY v.id ORDER BY v.entered_at DESC, v.seq DESC`);
@@ -67,13 +70,12 @@ export function createProfileStore(directory, gameId) {
       exit.run(at, session.profileVisitId);
       session.profileVisitId = null;
     },
-    record(matchId, roster, winnerId, rounds, { roomName, gameNumber, winnerName, participants = [], endedAt = Date.now() }) {
+    record(matchId, results, rounds, { roomName, gameNumber, winnerName, participants = [], endedAt = Date.now() }) {
       const finalPlayers = JSON.stringify(participants);
       db.exec('BEGIN');
       try {
-        for (const p of roster) {
-          const outcome = winnerId === null ? 'draw' : p.id === winnerId ? 'win' : 'loss';
-          insertResult.run(p.userId, matchId, 'room', p.visitId ?? null, roomName, gameNumber, rounds, outcome, winnerName ?? null, endedAt, finalPlayers);
+        for (const p of results) {
+          insertResult.run(p.userId, matchId, 'room', p.visitId ?? null, roomName, gameNumber, rounds, p.outcome, winnerName ?? null, endedAt, finalPlayers, p.ratingDelta ?? 0);
         }
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }

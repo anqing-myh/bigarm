@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createGameAccount, rosterFor, duplicateAccountSeat, serveProfilePage } from '../../game-account/index.mjs';
+import { createGameAccount, rosterFor, accountAlreadyInRoom, serveProfilePage } from '../../game-account/index.mjs';
+import { calculateMultiplayerElo, placementsByElimination } from '../../game-account/elo.mjs';
 import { MOVES, REFLECTABLE, RESOURCE_NAMES, validateAction, payCosts, resolveRound, applyAvalanche, automaticAction, automaticInterrupt, screenAnnouncements } from './game.js';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
@@ -17,7 +18,8 @@ const EMOTES = new Set(['欸，欸，哦！！', '干得漂亮！', '小心了�
 const sessions = new Map();
 const rooms = new Map();
 const accountsByRoom = new WeakMap();
-const allowedFiles = new Set(['index.html', 'app.js', 'arena-fx.js', 'tutorial.js', 'styles.css', 'arena-layout.css']);
+const allowedFiles = new Set(['index.html', 'app.js', 'arena-fx.js', 'tutorial.js', 'styles.css', 'arena-layout.css',
+  'leaderboard.html', 'leaderboard.css', 'leaderboard.js']);
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 const now = () => Date.now();
 const fail = message => { throw new Error(message); };
@@ -100,10 +102,22 @@ function lockMatch(room, result) {
     if (player.id === room.lastMatch.winnerId) room.scores[player.id].wins++;
   }
   const entry = accountsByRoom.get(room);
-  entry?.accounts.report(entry.matchId, entry.roster, room.lastMatch.winnerId, room.round, {
+  const roster = entry?.roster || [];
+  const placements = placementsByElimination(room.lastMatch.players, room.eliminationRounds);
+  const allEliminatedTogether = room.players.every(p => !p.left && room.eliminationRounds[p.id] === room.round);
+  const deltas = entry?.reservation
+    ? calculateMultiplayerElo(roster, entry.reservation.ratings, placements, { allEliminatedTogether }) : {};
+  const results = roster.map(player => ({
+    ...player,
+    outcome: room.lastMatch.winnerId === null ? 'draw' : player.id === room.lastMatch.winnerId ? 'win' : 'loss',
+    ratingDelta: deltas[player.id] || 0
+  }));
+  entry?.accounts.report(entry.matchId, results, room.round, {
     roomName: room.name, gameNumber: room.gameNumber, winnerName: room.lastMatch.winnerName, endedAt: room.lastMatch.endedAt,
     participants: room.lastMatch.players.map(({ name, hp }) => ({ name, hp }))
   });
+  entry?.reservation?.release();
+  if (entry) entry.reservation = null;
   return room.lastMatch;
 }
 function finishGame(room, result) {
@@ -122,8 +136,12 @@ function settle(room) {
       room.interrupts[caster.id] = automaticInterrupt(room.players, caster.id);
     }
   }
+  const priorHealth = new Map(room.players.map(player => [player.id, player.hp]));
   const result = resolveRound(room.players, room.actions, room.interrupts);
   room.players = result.players;
+  for (const player of room.players) {
+    if (priorHealth.get(player.id) > 0 && player.hp <= 0) room.eliminationRounds[player.id] = room.round;
+  }
   const screen = screenAnnouncements({ round: room.round, kills: room.kills, lastKillRound: room.lastKillRound, matchPlayers: room.matchPlayers }, result);
   room.kills = screen.kills;
   room.lastKillRound = screen.lastKillRound;
@@ -174,18 +192,38 @@ function beginRound(room) {
   broadcast();
 }
 function maybeStart(room) {
+  if (room.starting || inGame(room)) return;
   const members = activeMembers(room);
   if (members.length < 2 || !members.every(p => p.ready && p.connected)) return;
+  const entry = accountsByRoom.get(room);
+  const roster = entry ? rosterFor(members, sessions) : [];
+  if (roster.length < 2) { startGame(room, members, roster, null); return; }
+  room.starting = true;
+  // Leave readiness editable while the account center responds, then recheck the seats.
+  void entry.accounts.reserveRatings(roster).then(reservation => {
+    room.starting = false;
+    const current = activeMembers(room);
+    if (rooms.get(room.id) === room && current.length === members.length &&
+        current.every((p, index) => p === members[index] && p.ready && p.connected)) {
+      startGame(room, current, roster, reservation);
+    } else {
+      reservation?.release();
+      if (rooms.get(room.id) === room) maybeStart(room);
+    }
+  });
+}
+function startGame(room, members, roster, reservation) {
   clearTimeout(room.timer);
   room.players = members.sort((a, b) => a.seat - b.seat).map(p => ({ ...p, hp: 1, energy: 0, hammers: 0, shields: 0, guards: 0, bannedMove: null, ready: false, left: false }));
   room.pendingAvalanche = null;
   room.kills = {};
+  room.eliminationRounds = {};
   room.lastKillRound = {};
   room.announcements = [];
   room.matchPlayers = members.length;
   room.gameNumber++;
   const entry = accountsByRoom.get(room);
-  if (entry) accountsByRoom.set(room, { accounts: entry.accounts, matchId: randomUUID(), roster: rosterFor(members, sessions) });
+  if (entry) accountsByRoom.set(room, { accounts: entry.accounts, matchId: randomUUID(), roster, reservation });
   room.round = 0;
   beginRound(room);
 }
@@ -198,11 +236,17 @@ function leaveRoom(session) {
   const player = room.players.find(p => p.id === session.id);
   if (player) {
     player.ready = false;
-    if (inGame(room)) { player.left = true; player.hp = 0; player.connected = false; }
+    if (inGame(room)) {
+      if (player.hp > 0) room.eliminationRounds[player.id] = room.round;
+      player.left = true; player.hp = 0; player.connected = false;
+    }
     else room.players = room.players.filter(p => p.id !== session.id);
   }
   const remaining = activeMembers(room);
-  if (!remaining.length) { clearTimeout(room.timer); rooms.delete(room.id); return; }
+  if (!remaining.length) {
+    accountsByRoom.get(room)?.reservation?.release();
+    clearTimeout(room.timer); rooms.delete(room.id); return;
+  }
   if (room.hostId === session.id) room.hostId = (remaining.find(p => p.connected) || remaining[0]).id;
   if (room.phase === 'selecting') {
     const alive = room.players.filter(p => p.hp > 0);
@@ -320,6 +364,7 @@ export function createServer(options = {}) {
         switch (url.pathname) {
           case '/api/rooms/create': {
             if (room) fail('请先退出当前房间。');
+            if (accountAlreadyInRoom(session, sessions)) fail('这个玄天账号已在另一个会话的房间中。');
             const capacity = Number(body.capacity);
             if (!Number.isInteger(capacity) || capacity < 2 || capacity > 8) fail('房间人数应为 2–8 人。');
             if (rooms.size >= 200) fail('当前房间已满，请稍后重试。');
@@ -333,11 +378,11 @@ export function createServer(options = {}) {
           }
           case '/api/rooms/join': {
             if (room) fail('你已经在一个房间中。');
+            if (accountAlreadyInRoom(session, sessions)) fail('这个玄天账号已在另一个会话的房间中。');
             const target = rooms.get(String(body.roomId || '').trim().toUpperCase());
             if (!target) fail('房间不存在或已经关闭。');
             if (inGame(target)) fail('这间房正在对局，请等待结束。');
             if (activeMembers(target).length >= target.capacity) fail('房间已满。');
-            if (duplicateAccountSeat(session, activeMembers(target), sessions)) fail('这个玄天账号已经在本房间参赛。');
             target.players = activeMembers(target);
             // Duplicate names are visibly disambiguated within a room.
             let displayName = session.name; let suffix = 2;
@@ -407,7 +452,7 @@ export function createServer(options = {}) {
         res.writeHead(200, { 'Content-Type': mime['.js'], 'Cache-Control': 'no-cache' });
         return res.end(req.method === 'HEAD' ? undefined : content);
       }
-      const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+      const file = url.pathname === '/' ? 'index.html' : url.pathname === '/leaderboard' ? 'leaderboard.html' : url.pathname.slice(1);
       if (!allowedFiles.has(file)) return json(res, 404, { error: '页面不存在。' });
       const content = await readFile(path.join(publicDir, file));
       res.writeHead(200, { 'Content-Type': mime[path.extname(file)], 'Cache-Control': 'no-cache' });
@@ -424,6 +469,7 @@ export function createServer(options = {}) {
 const cleanup = setInterval(() => {
   for (const [token, session] of sessions) if (!session.account && !session.streams.size && !session.roomId && session.lastSeen < now() - 86400000) sessions.delete(token);
   for (const [id, room] of rooms) if (!activeMembers(room).some(p => p.connected) && room.updatedAt < now() - 600000) {
+    accountsByRoom.get(room)?.reservation?.release();
     clearTimeout(room.timer);
     for (const session of sessions.values()) if (session.roomId === id) {
       accountsByRoom.get(room)?.accounts.exitRoom(session);

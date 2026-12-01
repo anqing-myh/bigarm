@@ -9,6 +9,12 @@ const time = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateS
 const labels = { win: '胜利', loss: '失败', draw: '平局' };
 let profile;
 
+function ladderDelta(delta) {
+  const value = Number.isInteger(delta) ? delta : 0;
+  return make('span', '天梯 ' + (value > 0 ? '+' + value : value < 0 ? '−' + -value : '±0'),
+    'elo-delta' + (value > 0 ? ' win' : value < 0 ? ' loss' : ' muted'));
+}
+
 async function request(path, init) {
   const response = await fetch(path, { ...init, signal: AbortSignal.timeout(10000) });
   const body = await response.json();
@@ -21,6 +27,7 @@ function appendMatch(list, match, grouped) {
   const copy = make('div', null, 'record-copy');
   row.append(make('strong', labels[match.outcome], 'result-badge ' + match.outcome), copy);
   copy.append(make('strong', grouped ? '第 ' + match.gameNumber + ' 小局' : match.roomName + ' · 第 ' + match.gameNumber + ' 局', 'record-title'));
+  if (grouped) copy.append(ladderDelta(match.ratingDelta));
   copy.append(make('span', time.format(match.endedAt) + ' · ' + match.rounds + ' 回合' +
     (match.winnerName ? ' · 胜者：' + match.winnerName : ''), 'match-meta'));
   if (match.participants?.length) {
@@ -35,6 +42,7 @@ function appendVisit(list, visit) {
   const top = make('div', null, 'visit-top'), totals = make('div', null, 'visit-totals');
   totals.append(make('span', visit.games + ' 局'), make('span', visit.wins + ' 胜', 'win'),
     make('span', visit.losses + ' 负', 'loss'), make('span', visit.draws + ' 平'));
+  totals.append(ladderDelta(visit.ratingDelta));
   top.append(make('strong', visit.roomName, 'record-title'), totals);
   summary.append(top, make('span', '进入：' + time.format(visit.enteredAt) + ' · 退出：' +
     (visit.exitedAt != null ? time.format(visit.exitedAt) : visit.interrupted ? '未记录' : '仍在房间'), 'visit-times'));
@@ -112,7 +120,7 @@ async function loadProfile() {
     $('name').textContent = profile.name;
     $('identity').hidden = false;
     $('days').textContent = profile.loginDays + ' 天';
-    $('rating').textContent = profile.ladder == null ? '待开放' : profile.ladder;
+    $('rating').textContent = profile.ladder ?? (profile.game === 'zaizai' ? '暂不可用' : '待开放');
     $('mode').replaceChildren(...profile.modes.map(mode => Object.assign(make('option', mode.name), { value: mode.id })));
     renderMode();
     $('status').textContent = '';

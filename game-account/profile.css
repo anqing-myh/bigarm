@@ -48,6 +48,8 @@
 .result-badge{flex:none;padding:3px 8px;border-radius:5px;background:#ffffff0b;font-size:12px}
 .win{color:var(--win)}.loss{color:var(--loss)}
 .result-badge.win{background:#ff929217}.result-badge.loss{background:#9cc8ff17}
+.elo-delta{white-space:nowrap;font-size:12px;font-weight:650;font-variant-numeric:tabular-nums}
+.match-record .elo-delta{margin-inline-start:.6em}
 .visit-record summary{cursor:pointer;list-style:none;position:relative;padding:11px 34px 11px 12px;min-height:44px}
 .visit-record summary::-webkit-details-marker{display:none}
 .visit-record summary::after{content:'';position:absolute;width:7px;height:7px;right:15px;top:17px;border-right:2px solid var(--accent);border-bottom:2px solid var(--accent);transform:rotate(45deg)}

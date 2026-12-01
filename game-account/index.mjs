@@ -3,12 +3,13 @@ import { mkdirSync, writeFileSync, renameSync } from 'node:fs';
 import { readdir, readFile, unlink, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { createProfileStore } from './profile-store.mjs';
+import { readPlayerRating, readLeaderboard } from './zaizai-ladder.mjs';
 
 const random = () => randomBytes(32).toString('base64url');
 const FIVE_MINUTES = 300_000;
 const DAY = 86_400_000;
 const authText = /^[\w-]{43}$/;
-const accountPaths = new Set(['/auth/login', '/auth/register', '/auth/callback', '/auth/session', '/auth/logout', '/auth/profile', '/auth/profile/visit']);
+const accountPaths = new Set(['/auth/login', '/auth/register', '/auth/callback', '/auth/session', '/auth/logout', '/auth/profile', '/auth/profile/visit', '/auth/leaderboard']);
 const profileFiles = new Map([
   ['/profile', ['profile.html', 'text/html']], ['/profile.css', ['profile.css', 'text/css']],
   ['/profile.js', ['profile.js', 'text/javascript']]
@@ -44,6 +45,12 @@ export function rosterFor(members, sessions) {
 
 export function duplicateAccountSeat(session, members, sessions) {
   return !!session.account && rosterFor(members, sessions).some(p => p.userId === session.account.id);
+}
+
+export function accountAlreadyInRoom(session, sessions) {
+  return !!session.account && [...sessions.values()].some(other =>
+    other !== session && other.account?.id === session.account.id && other.roomId
+  );
 }
 
 function createOutbox(dir, request, gameId, log, retryMs) {
@@ -90,11 +97,21 @@ function createOutbox(dir, request, gameId, log, retryMs) {
   void drain();
   return {
     close() { closed = true; clearInterval(timer); },
-    report(matchId, roster, winnerId, rounds) {
-      if (!roster?.length || closed) return;
-      const players = roster.map(p => ({
-        userId: p.userId, outcome: winnerId === null ? 'draw' : p.id === winnerId ? 'win' : 'loss',
-        ratingDelta: 0, details: { rounds }
+    async hasPendingRating(userIds) {
+      for (const name of await readdir(dir)) {
+        if (!/^[a-f0-9-]{36}\.json$/.test(name)) continue;
+        let body;
+        try { body = JSON.parse(await readFile(path.join(dir, name), 'utf8')); }
+        catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+        if (body.players.some(p => p.ratingDelta && userIds.has(p.userId))) return true;
+      }
+      return false;
+    },
+    report(matchId, results, rounds) {
+      if (!results?.length || closed) return;
+      const players = results.map(p => ({
+        userId: p.userId, outcome: p.outcome, ratingDelta: p.ratingDelta ?? 0,
+        details: { rounds }
       }));
       const body = JSON.stringify({ matchId, players });
       const file = path.join(dir, matchId + '.json');
@@ -145,6 +162,9 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
   const outbox = enabled ? createOutbox(outboxDir, request, id, log, retryMs) : null;
   const profiles = enabled ? createProfileStore(outboxDir, gameId) : null;
   let closed = false;
+  let leaderboardCache = null;
+  let leaderboardRequest = null;
+  const ratingLocks = new Set();
   function recordProfile(action) {
     if (!profiles || closed) return;
     try { action(profiles); } catch { log('无法保存个人主页记录。'); }
@@ -227,6 +247,23 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
     return account.check;
   }
 
+  async function rating(userId) {
+    const response = await request('/api/game/' + id + '/players/' + encodeURIComponent(userId));
+    if (!response.ok) throw new Error('rating unavailable');
+    return readPlayerRating(await response.json(), userId);
+  }
+  async function leaderboard() {
+    if (leaderboardCache && leaderboardCache.expires > Date.now()) return leaderboardCache.data;
+    leaderboardRequest ??= (async () => {
+      const response = await request('/api/game/' + id + '/leaderboard?season=alltime');
+      if (!response.ok) throw new Error('leaderboard unavailable');
+      const data = readLeaderboard(await response.json());
+      leaderboardCache = { expires: Date.now() + 30_000, data };
+      return data;
+    })().finally(() => { leaderboardRequest = null; });
+    return leaderboardRequest;
+  }
+
   return {
     enabled,
     getSession,
@@ -256,7 +293,13 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
         if (!session) { json(res, 401, { error: '请先登录玄天账号。' }); return true; }
         if (!await this.requireCurrent(session, res)) return true;
         try {
-          if (url.pathname === '/auth/profile') json(res, 200, { game: gameId, ...profiles.overview(session) });
+          if (url.pathname === '/auth/profile') {
+            const data = profiles.overview(session);
+            if (gameId === 'zaizai') {
+              try { data.ladder = await rating(session.account.id); } catch { data.ladder = null; }
+            }
+            json(res, 200, { game: gameId, ...data });
+          }
           else {
             const visitId = url.searchParams.get('id');
             const page = Number(url.searchParams.get('page') ?? 0);
@@ -267,6 +310,12 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
             json(res, result ? 200 : 404, result ?? { error: '房间记录不存在。' });
           }
         } catch { json(res, 503, { error: '暂时无法读取个人主页，请稍后重试。' }); }
+        return true;
+      }
+      if (url.pathname === '/auth/leaderboard') {
+        if (!enabled || gameId !== 'zaizai') { json(res, 404, { error: '排行榜暂不可用。' }); return true; }
+        try { json(res, 200, { players: await leaderboard() }); }
+        catch { json(res, 503, { error: '排行榜暂时不可用，请稍后重试。' }); }
         return true;
       }
       if (!enabled) { json(res, 404, { error: '当前未启用玄天账号。' }); return true; }
@@ -336,9 +385,32 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
     },
     enterRoom: (session, room) => recordProfile(store => store.enter(session, room)),
     exitRoom: session => recordProfile(store => store.exit(session)),
-    report(matchId, roster, winnerId, rounds, details) {
-      outbox?.report(matchId, roster, winnerId, rounds);
-      if (roster?.length) recordProfile(store => store.record(matchId, roster, winnerId, rounds, details));
+    async reserveRatings(roster) {
+      const ids = new Set(roster.map(p => p.userId));
+      if (!enabled || gameId !== 'zaizai' || ids.size < 2 || [...ids].some(userId => ratingLocks.has(userId))) return null;
+      for (const userId of ids) ratingLocks.add(userId);
+      const release = () => { for (const userId of ids) ratingLocks.delete(userId); };
+      try {
+        if (!await outbox.hasPendingRating(ids)) {
+          const rows = await Promise.all(roster.map(async player => [player.id, await rating(player.userId)]));
+          return { ratings: Object.fromEntries(rows), release };
+        }
+      } catch {
+        log('未能读取仔仔天梯分，本局不计分。');
+      }
+      release();
+      return null;
+    },
+    report(matchId, results, rounds, details, legacyDetails) {
+      // Bigarm still reports a roster and one overall winner.
+      if (gameId === 'bigarm') {
+        const winnerId = rounds;
+        results = results?.map(p => ({ ...p, outcome: winnerId == null ? 'draw' : p.id === winnerId ? 'win' : 'loss' }));
+        rounds = details;
+        details = legacyDetails;
+      }
+      outbox?.report(matchId, results, rounds);
+      if (results?.length) recordProfile(store => store.record(matchId, results, rounds, details));
     },
     close() { clearInterval(cleanup); outbox?.close(); closed = true; profiles?.close(); }
   };
