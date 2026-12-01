@@ -1,38 +1,65 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-game="@@GAME@@">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>个人主页</title>
-  <link rel="stylesheet" href="/profile.css?v=1">
-  <script src="/profile.js?v=1" defer></script>
+  <meta name="theme-color" content="#101613">
+  <title>@@NAME@@ · 个人主页</title>
+  <link rel="icon" href="@@ICON@@">
+  <link rel="stylesheet" href="/styles.css?v=profile-2">
+  <link rel="stylesheet" href="/profile.css?v=2">
+  <script src="/profile.js?v=2" defer></script>
 </head>
-<body>
-  <header><a id="back" href="/">← 返回游戏</a><span id="brand"></span></header>
-  <main>
-    <h1>个人主页</h1>
-    <p id="status" role="status">正在读取个人记录…</p>
-    <p id="login-note" hidden><a href="/auth/login?next=profile">玄天账号登录</a>后即可查看个人战绩。</p>
-    <button id="retry" type="button" hidden>重试</button>
+<body class="profile-page">
+  <svg class="profile-symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5 2 2 5-5"/></symbol>
+    <symbol id="i-ladder" viewBox="0 0 24 24"><path d="M3 21h18M5 18v-5h4v5m1 0V9h4v9m1 0V4h4v14"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h4"/></symbol>
+    <symbol id="i-medal" viewBox="0 0 24 24"><circle cx="12" cy="9" r="6"/><path d="m8 14-2 7 6-3 6 3-2-7m-6-5 1 1 3-3"/></symbol>
+  </svg>
+  <header class="site-header profile-header">
+    <a class="brand" href="/" aria-label="@@NAME@@首页"><img class="brand-icon" src="@@ICON@@" alt=""><span>@@NAME@@<small>@@WORDMARK@@</small></span></a>
+    <a id="back" class="secondary-button" href="/">← 返回游戏</a>
+  </header>
+  <main class="profile-layout">
+    <section class="profile-hero" aria-labelledby="profile-title">
+      <div class="hero-copy">
+        <span class="profile-kicker"><i class="live-dot"></i> PLAYER PROFILE</span>
+        <h1 id="profile-title">个人主页</h1>
+        <div id="identity" class="hero-identity" hidden><span>玄天账号</span><strong id="name"></strong></div>
+      </div>
+      <div class="profile-emblem" aria-hidden="true">
+        <div class="emblem-ring"></div>
+        <span class="emblem-spark spark-one">✦</span><span class="emblem-spark spark-two">✦</span>
+        <img src="@@ICON@@" alt="">
+      </div>
+    </section>
+    <div class="profile-feedback">
+      <p id="status" role="status">正在读取个人记录…</p>
+      <div id="login-note" class="panel profile-login" hidden>
+        <div><h2>查阅你的战绩</h2><p class="muted">登录后即可查看个人记录。</p></div>
+        <a class="primary-button" href="/auth/login?next=profile">玄天账号登录</a>
+      </div>
+      <button id="retry" class="secondary-button" type="button" hidden>重试</button>
+    </div>
     <section id="profile" hidden aria-label="个人记录">
       <div class="summary">
-        <div><span>玄天账号</span><strong id="name"></strong></div>
-        <div><span>累计登录天数</span><strong id="days"></strong></div>
-        <div><span>天梯分数</span><strong id="rating">待开放</strong></div>
+        <div class="profile-stat"><svg class="profile-icon tile-icon" aria-hidden="true"><use href="#i-calendar"/></svg><div><span>累计登录天数</span><strong id="days"></strong></div></div>
+        <div class="profile-stat"><svg class="profile-icon tile-icon" aria-hidden="true"><use href="#i-ladder"/></svg><div><span>天梯分数</span><strong id="rating">待开放</strong></div></div>
       </div>
-      <p class="muted">登录天数按北京时间去重。此页的战绩从个人主页功能上线后开始统计。</p>
-      <section class="panel" aria-labelledby="matches-title">
-        <h2 id="matches-title">对局与近期战绩</h2>
-        <label for="mode">选择模式</label>
-        <select id="mode"></select>
-        <p id="mode-summary"></p>
+      <section class="panel battle-history" aria-labelledby="matches-title">
+        <div class="panel-heading">
+          <div class="heading-copy"><svg class="profile-icon tile-icon" aria-hidden="true"><use href="#i-history"/></svg><h2 id="matches-title">对局与近期战绩</h2></div>
+          <label class="mode-control"><span>选择模式</span><select id="mode"></select></label>
+        </div>
+        <dl id="mode-summary" class="mode-summary"></dl>
         <div id="records"></div>
       </section>
-      <section class="panel">
-        <h2>成就</h2>
-        <p class="muted">成就系统待开放。</p>
+      <section class="panel achievements">
+        <div class="heading-copy"><svg class="profile-icon tile-icon" aria-hidden="true"><use href="#i-medal"/></svg><h2>成就</h2></div>
+        <span class="profile-chip">待开放</span>
       </section>
-      <button id="logout" type="button">退出登录</button>
+      <div class="profile-footer"><button id="logout" class="secondary-button" type="button">退出@@NAME@@登录</button></div>
     </section>
   </main>
 </body>

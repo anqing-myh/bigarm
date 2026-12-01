@@ -401,7 +401,7 @@ export function createServer(options = {}) {
         return json(res, 200, { ok: true });
       }
       if (!['GET', 'HEAD'].includes(req.method)) return json(res, 405, { error: 'Method not allowed' });
-      if (await serveProfilePage(req, res, url.pathname)) return;
+      if (await serveProfilePage(req, res, url.pathname, 'zaizai', publicDir)) return;
       if (url.pathname === '/tutorial-game.js') {
         const content = await readFile(new URL('./game.js', import.meta.url));
         res.writeHead(200, { 'Content-Type': mime['.js'], 'Cache-Control': 'no-cache' });

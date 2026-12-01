@@ -14,10 +14,18 @@ const profileFiles = new Map([
   ['/profile.js', ['profile.js', 'text/javascript']]
 ]);
 
-export async function serveProfilePage(req, res, pathname) {
+export async function serveProfilePage(req, res, pathname, gameId, publicDir) {
   const file = profileFiles.get(pathname);
   if (!file) return false;
-  const content = await readFile(new URL('./' + file[0], import.meta.url));
+  let content = await readFile(new URL('./' + file[0], import.meta.url));
+  if (pathname === '/profile') {
+    const home = await readFile(path.join(publicDir, 'index.html'), 'utf8');
+    const icon = home.match(/<link rel="icon" href="([^"]+)">/)?.[1] || '';
+    const bigarm = gameId === 'bigarm';
+    content = content.toString('utf8').replace(/@@(GAME|NAME|WORDMARK|ICON)@@/g, (_, key) => ({
+      GAME: gameId, NAME: bigarm ? '大臂' : '仔仔', WORDMARK: bigarm ? 'BIGARM ARENA' : 'ZAIZAI ARENA', ICON: icon
+    })[key]);
+  }
   res.writeHead(200, { 'Content-Type': file[1] + '; charset=utf-8', 'Cache-Control': 'no-cache' });
   res.end(req.method === 'HEAD' ? undefined : content);
   return true;

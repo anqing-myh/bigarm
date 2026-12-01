@@ -266,7 +266,7 @@ export function createServer(options = {}) {
         broadcast(); return json(res, 200, { ok: true });
       }
       if (!['GET', 'HEAD'].includes(req.method)) return json(res, 405, { error: '不支持的方法。' });
-      if (await serveProfilePage(req, res, url.pathname)) return;
+      if (await serveProfilePage(req, res, url.pathname, 'bigarm', publicDir)) return;
       if (['/rules/engine.js', '/rules/catalog.js'].includes(url.pathname)) {
         const data = await readFile(new URL(`../rules/${path.basename(url.pathname)}`, import.meta.url));
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });

@@ -53,6 +53,7 @@ try {
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
       await page.goto(base);
+      const favicon = await page.locator('link[rel=icon]').getAttribute('href');
       await page.locator('#account-register').waitFor();
       assert.equal(await page.locator('#account-register').getAttribute('href'), '/auth/register');
       assert.equal(await page.locator('#nickname').count(), 0);
@@ -67,6 +68,11 @@ try {
       await page.locator('#user-button').click();
       await page.waitForURL('**/profile');
       await page.getByText('2 天').waitFor();
+      assert.equal(await page.locator('link[rel=icon]').getAttribute('href'), favicon);
+      assert.equal(await page.locator('.brand-icon').getAttribute('src'), favicon);
+      assert.ok(await page.locator('.brand-icon').evaluate(async img => { await img.decode(); return img.naturalWidth > 0; }));
+      assert.equal(await page.locator('html').getAttribute('data-game'), game);
+      assert.doesNotMatch(await page.locator('main').innerText(), /北京时间去重|上线后开始统计/);
       if (game === 'zaizai') {
         await page.getByText(/进入：.*退出：/).click();
       }
@@ -77,6 +83,9 @@ try {
       await page.getByLabel('选择模式').selectOption('matching');
       await page.getByText('此模式待开放。').waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'profile fits on mobile');
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.getByLabel('选择模式').selectOption('room');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'profile fits on desktop');
       await page.getByRole('button', { name: /退出(仔仔|大臂)登录/ }).click();
       await page.locator('#account-login').waitFor();
       await page.getByRole('button', { name: '游客登录' }).click();

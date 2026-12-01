@@ -17,30 +17,32 @@ async function request(path, init) {
 }
 
 function appendMatch(list, match, grouped) {
-  const row = make('li', null, 'record');
-  row.append(make('strong', labels[match.outcome], match.outcome), document.createTextNode(
-    grouped ? ' · 第 ' + match.gameNumber + ' 小局' : ' · ' + match.roomName + ' · 第 ' + match.gameNumber + ' 局'));
-  row.append(make('span', time.format(match.endedAt) + ' · ' + match.rounds + ' 回合' +
+  const row = make('li', null, 'record match-record');
+  const copy = make('div', null, 'record-copy');
+  row.append(make('strong', labels[match.outcome], 'result-badge ' + match.outcome), copy);
+  copy.append(make('strong', grouped ? '第 ' + match.gameNumber + ' 小局' : match.roomName + ' · 第 ' + match.gameNumber + ' 局', 'record-title'));
+  copy.append(make('span', time.format(match.endedAt) + ' · ' + match.rounds + ' 回合' +
     (match.winnerName ? ' · 胜者：' + match.winnerName : ''), 'match-meta'));
   if (match.participants?.length) {
-    row.append(make('span', '结算生命：' + match.participants.map(p => p.name + ' ' + p.hp).join('、'), 'match-meta'));
+    copy.append(make('span', '结算生命：' + match.participants.map(p => p.name + ' ' + p.hp).join('、'), 'match-meta'));
   }
   list.append(row);
 }
 
 function appendVisit(list, visit) {
-  const row = make('li', null, 'record');
+  const row = make('li', null, 'record visit-record');
   const details = make('details'), summary = make('summary');
-  summary.append(make('strong', visit.roomName), document.createTextNode(' · ' + visit.games + ' 局 / '),
-    make('span', visit.wins + ' 胜', 'win'), document.createTextNode(' / '),
-    make('span', visit.losses + ' 负', 'loss'), document.createTextNode(' / ' + visit.draws + ' 平'));
-  summary.append(make('span', '进入：' + time.format(visit.enteredAt) + ' · 退出：' +
-    (visit.exitedAt != null ? time.format(visit.exitedAt) : visit.interrupted ? '未记录（服务已重启）' : '仍在房间'), 'visit-times'));
+  const top = make('div', null, 'visit-top'), totals = make('div', null, 'visit-totals');
+  totals.append(make('span', visit.games + ' 局'), make('span', visit.wins + ' 胜', 'win'),
+    make('span', visit.losses + ' 负', 'loss'), make('span', visit.draws + ' 平'));
+  top.append(make('strong', visit.roomName, 'record-title'), totals);
+  summary.append(top, make('span', '进入：' + time.format(visit.enteredAt) + ' · 退出：' +
+    (visit.exitedAt != null ? time.format(visit.exitedAt) : visit.interrupted ? '未记录' : '仍在房间'), 'visit-times'));
   details.append(summary);
   const inner = make('div', null, 'visit-details');
   if (!visit.games) inner.append(make('p', '此次进房没有已结算的小局。', 'muted'));
   else {
-    const matches = make('ul', null, 'records'), feedback = make('p', null, 'muted'), more = make('button', '加载更多小局');
+    const matches = make('ul', null, 'records'), feedback = make('p', null, 'muted visit-feedback'), more = make('button', '加载更多小局', 'secondary-button');
     let page = 0, busy = false;
     more.type = 'button';
     more.hidden = true;
@@ -76,17 +78,21 @@ function renderMode() {
   const mode = profile.modes.find(item => item.id === $('mode').value);
   const records = $('records');
   records.replaceChildren();
-  $('mode-summary').replaceChildren(
-    document.createTextNode('共 ' + mode.games + ' 局 · '), make('span', mode.wins + ' 胜', 'win'),
-    document.createTextNode(' · '), make('span', mode.losses + ' 负', 'loss'),
-    document.createTextNode(' · ' + mode.draws + ' 平'));
+  $('mode-summary').replaceChildren(...[
+    ['总场次', mode.games, ''], ['胜场', mode.wins, 'win'], ['负场', mode.losses, 'loss'], ['平局', mode.draws, '']
+  ].map(([label, count, cls]) => {
+    const stat = make('div');
+    stat.append(make('dt', label), make('dd', count, cls));
+    return stat;
+  }));
+  $('mode-summary').hidden = !mode.available;
   if (!mode.available) {
-    records.append(make('p', '此模式待开放。', 'muted'));
+    records.append(make('p', '此模式待开放。', 'record-empty'));
     return;
   }
   const entries = profile.visits ?? profile.matches;
   if (!entries.length) {
-    records.append(make('p', '暂无记录。', 'muted'));
+    records.append(make('p', '还没有对局记录', 'record-empty'));
     return;
   }
   const list = make('ul', null, 'records');
@@ -97,22 +103,14 @@ function renderMode() {
   records.append(list);
 }
 
-function setGame(game) {
-  const name = game === 'bigarm' ? '大臂' : '仔仔';
-  document.documentElement.dataset.game = game;
-  document.title = name + ' · 个人主页';
-  $('brand').textContent = name;
-  $('logout').textContent = '退出' + name + '登录';
-}
-
 async function loadProfile() {
   $('status').textContent = '正在读取个人记录…';
   $('retry').hidden = true;
   $('login-note').hidden = true;
   try {
     profile = await request('/auth/profile');
-    setGame(profile.game);
     $('name').textContent = profile.name;
+    $('identity').hidden = false;
     $('days').textContent = profile.loginDays + ' 天';
     $('rating').textContent = profile.ladder == null ? '待开放' : profile.ladder;
     $('mode').replaceChildren(...profile.modes.map(mode => Object.assign(make('option', mode.name), { value: mode.id })));
