@@ -52,6 +52,14 @@ dialog{width:460px;max-width:calc(100% - 32px);max-height:85vh;max-height:85dvh;
 .game-room .battle-caption .text-button{font-size:9px;padding:0}.game-room .battle-caption>span:last-of-type{font-size:8px}
 .game-room .circle-outer{width:78%;height:72%;aspect-ratio:auto}.game-room .circle-inner{width:54%;height:57%;aspect-ratio:auto;border-style:dashed;border-color:#68874e25}
 .arena-controls{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:56%;max-width:485px;z-index:4;pointer-events:none}
+/* Screen broadcasts sit above every arena layer and swallow input while visible. */
+.arena-announcement{position:absolute;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px;pointer-events:auto;container-type:inline-size;background:radial-gradient(ellipse at center,#0a110bbb 0%,#0a110b55 62%,transparent 84%)}
+.arena-announcement span{display:block;max-width:100%;padding:.1em .3em;border:3px solid var(--accent);border-radius:16px;background:#101a12eb;box-shadow:0 0 46px #c4f58240,inset 0 0 26px #c4f58214;color:#efffd8;font-size:clamp(26px,17cqw,150px);font-weight:800;letter-spacing:.05em;line-height:1.16;white-space:nowrap;text-shadow:0 0 16px #c4f58266,0 4px 18px #000;animation:announceIn .5s cubic-bezier(.2,1.2,.3,1) both}
+.arena-announcement span:nth-child(2){animation-delay:.1s}
+.arena-announcement span:nth-child(3){animation-delay:.2s}
+.arena-announcement span:nth-child(n+4){animation-delay:.3s}
+@keyframes announceIn{0%{opacity:0;transform:scale(.2)}55%{opacity:1;transform:scale(1.08)}100%{opacity:1;transform:scale(1)}}
+.arena-announcement.announce-static span{animation:none}
 .arena-controls>section,.arena-controls>.center-welcome{pointer-events:auto}.arena-controls .arsenal{margin:0;padding:12px 14px;background:#182319e8;border:1px solid #3b5131;border-radius:13px;box-shadow:0 8px 35px #00000014}
 .arena-controls .arsenal-heading{margin:0 0 10px;align-items:center;gap:8px}.arena-controls .arsenal-heading h2{font-size:15px;margin:0}.arena-controls .arsenal-heading>span{font-size:8px;color:#8aa077;white-space:nowrap}
 .arena-controls .moves-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}

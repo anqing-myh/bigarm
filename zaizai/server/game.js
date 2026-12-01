@@ -75,6 +75,8 @@ export function resolveRound(paidPlayers, actions, interrupts = {}) {
   const muted = new Set();
   const logs = [];
   const hits = [];
+  // Actual damage in settlement order, used to attribute each death to its final blow.
+  const damageEvents = [];
   const changes = Object.fromEntries(players.map(p => [p.id, { damage: 0, healing: 0, energy: 0, hammers: 0, shields: 0, guards: 0 }]));
   const name = id => byId.get(id)?.name || '玩家';
   const log = (type, text, extra = {}) => logs.push({ type, text, ...extra });
@@ -179,12 +181,28 @@ export function resolveRound(paidPlayers, actions, interrupts = {}) {
     if (amount < hit.amount) log('block', name(hit.target) + ' 的' + MOVES[defense.move].name + '将本回合总伤害限制为 1 点。', { source: hit.source, target: hit.target, move: hit.move, reflected });
     if (amount === 0) return;
     changes[hit.target].damage += amount;
+    damageEvents.push({ source: hit.source, target: hit.target, amount });
     log('damage', name(hit.source) + ' 的' + MOVES[hit.move].name + '对 ' + name(hit.target) + ' 造成 ' + amount + ' 点伤害。', { source: hit.source, target: hit.target, amount, reflected, move: hit.move });
   };
   hits.forEach((hit, i) => { if (!suppressed.has(i)) deal(hit); });
+  const hpBefore = new Map(players.map(p => [p.id, p.hp]));
   for (const p of alive) {
     p.hp += changes[p.id].healing - changes[p.id].damage;
     if (p.hp <= 0) log('death', `${p.name} 已阵亡。`, { target: p.id });
+  }
+  // A death belongs to the attacker whose cumulative damage reaches the lethal amount.
+  const kills = [];
+  for (const p of alive) {
+    if (p.hp > 0) continue;
+    let remaining = hpBefore.get(p.id) + changes[p.id].healing;
+    let killer = null;
+    for (const event of damageEvents) {
+      if (event.target !== p.id) continue;
+      remaining -= event.amount;
+      killer = event.source;
+      if (remaining <= 0) break;
+    }
+    if (killer && killer !== p.id) kills.push({ killer, victim: p.id });
   }
   const casters = alive.filter(p => activeAction(p.id)?.move === 'avalanche');
   let avalanche = null;
@@ -196,5 +214,39 @@ export function resolveRound(paidPlayers, actions, interrupts = {}) {
   }
   const survivors = players.filter(p => p.hp > 0);
   const finished = survivors.length <= 1;
-  return { players, logs, changes, avalanche, muted: [...muted], hasDamage: Object.values(changes).some(c => c.damage > 0), finished, winnerId: finished && survivors.length === 1 ? survivors[0].id : null };
+  return { players, logs, changes, avalanche, muted: [...muted], kills, hasDamage: Object.values(changes).some(c => c.damage > 0), finished, winnerId: finished && survivors.length === 1 ? survivors[0].id : null };
+}
+
+export const ANNOUNCEMENTS = Object.freeze({
+  firstBlood: '首开记录！',
+  chain: '连环攻势！',
+  crush: '摧枯拉朽！',
+  lastLaugh: '笑到最后！',
+});
+
+// Screen broadcasts only run in matches of four or more players. The ledger keeps
+// per-player kill counts and the round of their latest kill across the whole game.
+export function screenAnnouncements(ledger, result) {
+  const { round, kills: totalKills, lastKillRound, matchPlayers } = ledger;
+  const roundKills = new Map();
+  for (const { killer, victim } of result.kills || []) {
+    if (!killer || killer === victim) continue;
+    roundKills.set(killer, (roundKills.get(killer) || 0) + 1);
+  }
+  const kills = { ...totalKills };
+  const nextLastKillRound = { ...lastKillRound };
+  const chained = [];
+  for (const [id, count] of roundKills) {
+    if (lastKillRound[id] === round - 1) chained.push(id);
+    kills[id] = (kills[id] || 0) + count;
+    nextLastKillRound[id] = round;
+  }
+  const texts = [];
+  if (matchPlayers >= 4) {
+    if (round === 2 && !Object.values(totalKills).some(count => count > 0) && roundKills.size) texts.push(ANNOUNCEMENTS.firstBlood);
+    if (chained.length) texts.push(ANNOUNCEMENTS.chain);
+    if ([...roundKills.values()].some(count => count >= 2)) texts.push(ANNOUNCEMENTS.crush);
+    if (result.finished && result.winnerId && kills[result.winnerId] === 1) texts.push(ANNOUNCEMENTS.lastLaugh);
+  }
+  return { kills, lastKillRound: nextLastKillRound, texts };
 }

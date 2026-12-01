@@ -197,7 +197,6 @@ try {
   await a.setViewportSize({ width: 1440, height: 1050 });
   for (const [i, page] of pages.entries()) {
     if (i) await page.goto(base);
-    await page.getByRole('button', { name: '游客登录' }).click();
     await page.getByLabel('临时昵称').fill(['仔仔测试', '小蓝测试', '橘子测试'][i]);
     await page.getByRole('button', { name: '进入大厅' }).click();
     await page.getByRole('heading', { name: '游戏大厅' }).waitFor();

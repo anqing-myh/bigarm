@@ -51,7 +51,6 @@ try{
         page.on('pageerror',e=>errors.push(e.message));
         contexts.push(context);pages.push(page);
         await page.goto(base);
-        await page.getByRole('button',{name:'游客登录'}).click();
         await page.getByLabel('临时昵称').fill('同步测试'+i);
         await page.getByRole('button',{name:'进入大厅'}).click();
         await page.getByRole('heading',{name:'游戏大厅'}).waitFor();
