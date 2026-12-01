@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { createGameAccount, rosterFor, duplicateAccountSeat } from '../../game-account/index.mjs';
 import { MOVES, REFLECTABLE, RESOURCE_NAMES, validateAction, payCosts, resolveRound, applyAvalanche, automaticAction, automaticInterrupt, screenAnnouncements } from './game.js';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
@@ -15,6 +16,7 @@ const ANNOUNCEMENT_MS = 2000;
 const EMOTES = new Set(['欸，欸，哦！！', '干得漂亮！', '小心了！', '抱歉']);
 const sessions = new Map();
 const rooms = new Map();
+const accountsByRoom = new WeakMap();
 const allowedFiles = new Set(['index.html', 'app.js', 'arena-fx.js', 'tutorial.js', 'styles.css', 'arena-layout.css']);
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 const now = () => Date.now();
@@ -97,6 +99,8 @@ function lockMatch(room, result) {
     room.scores[player.id].games++;
     if (player.id === room.lastMatch.winnerId) room.scores[player.id].wins++;
   }
+  const entry = accountsByRoom.get(room);
+  entry?.accounts.report(entry.matchId, entry.roster, room.lastMatch.winnerId, room.round);
   return room.lastMatch;
 }
 function finishGame(room, result) {
@@ -177,6 +181,8 @@ function maybeStart(room) {
   room.announcements = [];
   room.matchPlayers = members.length;
   room.gameNumber++;
+  const entry = accountsByRoom.get(room);
+  if (entry) accountsByRoom.set(room, { accounts: entry.accounts, matchId: randomUUID(), roster: rosterFor(members, sessions) });
   room.round = 0;
   beginRound(room);
 }
@@ -221,31 +227,50 @@ function cleanName(value, fallback, max = 12) {
   return (typeof value === 'string' ? value : fallback).normalize('NFKC').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max);
 }
 
-export function createServer() {
-  return http.createServer(async (req, res) => {
+export function createServer(options = {}) {
+  const createSession = name => {
+    const token = randomBytes(32).toString('hex');
+    const session = { id: randomUUID(), name, token, roomId: null, streams: new Set(), createdAt: now(), lastSeen: now(), rates: [] };
+    sessions.set(token, session);
+    return session;
+  };
+  const accounts = createGameAccount('zaizai', {
+    ...options.account, sessions, createSession,
+    closeSession(session) {
+      clearTimeout(session.pollTimer);
+      clearTimeout(session.disconnectTimer);
+      leaveRoom(session);
+      for (const stream of session.streams) stream.end();
+      broadcast();
+    }
+  });
+  const server = http.createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'");
     try {
       const url = new URL(req.url, 'http://localhost');
+      if (url.pathname.startsWith('/auth/') && await accounts.handle(req, res, url)) return;
       if (url.pathname === '/api/health') return json(res, 200, { ok: true, rooms: rooms.size });
       if (req.method === 'GET' && url.pathname === '/api/rules') return json(res, 200, { moves: MOVES, reflectable: REFLECTABLE, resourceNames: RESOURCE_NAMES });
       if (req.method === 'POST' && url.pathname === '/api/session') {
         const body = await readBody(req);
-        let session = typeof body.token === 'string' ? sessions.get(body.token) : null;
+        let session = body.account === true ? accounts.getSession(req) : typeof body.token === 'string' ? sessions.get(body.token) : null;
+        if (body.account === true && !session) return json(res, 401, { error: '请重新登录玄天账号。' });
+        if (session?.account && body.account !== true) return json(res, 401, { error: '请重新登录玄天账号。' });
+        if (session?.account && !await accounts.requireCurrent(session, res)) return;
         if (!session) {
           const name = cleanName(body.name, '');
           if (!name) fail('先给自己起一个临时昵称吧。');
-          const token = randomBytes(32).toString('hex');
-          session = { id: randomUUID(), name, token, roomId: null, streams: new Set(), createdAt: now(), lastSeen: now(), rates: [] };
-          sessions.set(token, session);
+          session = createSession(name);
         }
         session.lastSeen = now();
-        return json(res, 200, { token: session.token, self: { id: session.id, name: session.name }, moves: MOVES, reflectable: REFLECTABLE, resourceNames: RESOURCE_NAMES });
+        return json(res, 200, { ...(session.account ? { account: true } : { token: session.token }), self: { id: session.id, name: session.name }, moves: MOVES, reflectable: REFLECTABLE, resourceNames: RESOURCE_NAMES });
       }
       if (url.pathname.startsWith('/api/')) {
         const token = url.pathname === '/api/events' ? url.searchParams.get('token') : req.headers.authorization?.replace(/^Bearer /, '');
-        const session = sessions.get(token);
+        const guest = sessions.get(token);
+        const session = token !== undefined && token !== null ? (guest?.account ? null : guest) : accounts.getSession(req);
         if (!session) return json(res, 401, { error: '临时身份已过期，请重新进入。' });
         session.lastSeen = now();
         if (url.pathname === '/api/events' && req.method === 'GET') {
@@ -284,6 +309,9 @@ export function createServer() {
         if (session.rates.length >= 50) return json(res, 429, { error: '操作太快，请稍候。' });
         session.rates.push(now());
         const body = await readBody(req);
+        if (session.account?.revoked) return json(res, 401, { error: '账号登录已失效。' });
+        if (session.account && ['/api/rooms/create', '/api/rooms/join', '/api/rooms/ready'].includes(url.pathname) &&
+            !await accounts.requireCurrent(session, res)) return;
         let room = rooms.get(session.roomId);
         switch (url.pathname) {
           case '/api/rooms/create': {
@@ -293,6 +321,7 @@ export function createServer() {
             if (rooms.size >= 200) fail('当前房间已满，请稍后重试。');
             let id; do { id = randomBytes(3).toString('hex').toUpperCase(); } while (rooms.has(id));
             room = { id, name: cleanName(body.name, '', 20) || `${session.name}的房间`, hostId: session.id, capacity, phase: 'waiting', round: 0, gameNumber: 0, lastMatch: null, scores: {}, players: [makePlayer(session, 0)], actions: {}, interrupts: {}, emotes: [], result: null, history: [], announcements: [], kills: {}, lastKillRound: {}, matchPlayers: 0, deadline: null, createdAt: now(), updatedAt: now() };
+            if (accounts.enabled) accountsByRoom.set(room, { accounts });
             rememberPlayer(room, room.players[0]);
             rooms.set(id, room); session.roomId = id;
             break;
@@ -303,6 +332,7 @@ export function createServer() {
             if (!target) fail('房间不存在或已经关闭。');
             if (inGame(target)) fail('这间房正在对局，请等待结束。');
             if (activeMembers(target).length >= target.capacity) fail('房间已满。');
+            if (duplicateAccountSeat(session, activeMembers(target), sessions)) fail('这个玄天账号已经在本房间参赛。');
             target.players = activeMembers(target);
             // Duplicate names are visibly disambiguated within a room.
             let displayName = session.name; let suffix = 2;
@@ -380,10 +410,12 @@ export function createServer() {
       else res.end();
     }
   });
+  server.on('close', () => accounts.close());
+  return server;
 }
 
 const cleanup = setInterval(() => {
-  for (const [token, session] of sessions) if (!session.streams.size && !session.roomId && session.lastSeen < now() - 86400000) sessions.delete(token);
+  for (const [token, session] of sessions) if (!session.account && !session.streams.size && !session.roomId && session.lastSeen < now() - 86400000) sessions.delete(token);
   for (const [id, room] of rooms) if (!activeMembers(room).some(p => p.connected) && room.updatedAt < now() - 600000) {
     clearTimeout(room.timer);
     for (const session of sessions.values()) if (session.roomId === id) session.roomId = null;
