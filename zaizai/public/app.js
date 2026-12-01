@@ -5,6 +5,7 @@ const PALETTE = ['#c4f582', '#94c5ff', '#ffb78d', '#d2b6ff', '#ffabc6', '#87d9d2
 const EMOTES = ['欸，欸，哦！！', '干得漂亮！', '小心了！', '抱歉'];
 const EMOTE_DURATION_MS = 3000;
 const EMOTE_COOLDOWN_MS = 5000;
+const ANNOUNCEMENT_MS = 2000;
 const FALLBACK_MOVES = {
   charge: {name:'仔',icon:'✦',description:'积蓄力量，获得 1 个仔。',cost:{},color:'mint'},
   guard: {name:'防',icon:'◇',description:'抵挡枪与火球的攻击，并获得 1 个防。',cost:{},color:'blue'},
@@ -14,9 +15,6 @@ let moves = FALLBACK_MOVES;
 let reflectable = [];
 let resourceNames = {energy:'仔',hammers:'锤',shields:'圣盾',guards:'防'};
 let token = sessionStorage.getItem('zaizai-token');
-const accountSession = Symbol('account session');
-let accountsEnabled = false;
-const identityHeaders = () => token && token !== accountSession ? { Authorization: `Bearer ${token}` } : {};
 let self = null;
 let state = {rooms:[],room:null};
 let tutorial = null;
@@ -25,6 +23,7 @@ let timeOffset = 0;
 let lastRound = '';
 let toastTimer;
 let emoteExpiryTimer;
+let announcementExpiryTimer;
 let emoteReadyAt = 0;
 let audioContext;
 let inviteHandled = false;
@@ -33,6 +32,7 @@ let pollingStateKey;
 let deferredRender = false;
 let renderedSelection = null;
 let renderedEmotes = null;
+let renderedAnnouncementKey = '';
 const ui = {move:null,target:null,reflect:'gun',interruptTarget:null,busy:false,emoteBusy:false,emoteMenu:false,receiveEmotes:localStorage.getItem('zaizai-receive-emotes')!=='false',search:'',filter:'all',sound:localStorage.getItem('zaizai-sound')==='true',statusOpen:{}};
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon = (name, size = 20) => {
@@ -62,10 +62,10 @@ function toast(message) {
   clearTimeout(toastTimer); toastTimer=setTimeout(()=>$('#toast').classList.remove('visible'),3500);
 }
 async function api(route, body) {
-  const res = await fetch(`/api${route}`, {method:body===undefined?'GET':'POST', headers:{'Content-Type':'application/json',...identityHeaders()},...(body===undefined?{}:{body:JSON.stringify(body)})});
+  const res = await fetch(`/api${route}`, {method:body===undefined?'GET':'POST', headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});
   const data=await res.json();
   if (!res.ok) {
-    if(res.status===401) { token=null; sessionStorage.removeItem('zaizai-token'); events?.close(); self=null; state={rooms:[],room:null}; tutorial=null; render(); }
+    if(res.status===401) { token=null; sessionStorage.removeItem('zaizai-token'); events?.close(); self=null; tutorial=null; render(); }
     throw new Error(data.error || '连接失败，请重试。');
   }
   return data;
@@ -101,6 +101,7 @@ function acceptState(next) {
   }
   state=next;self=next.self;timeOffset=next.serverTime-Date.now();
   scheduleEmoteExpiry(next.room);
+  scheduleAnnouncementExpiry(next.room);
   if(tutorial&&state.room){tutorial=null;dialog.close();}
   if(document.activeElement?.matches('select')&&!canPatchSelection())deferredRender=true;
   else {deferredRender=false;render();}
@@ -112,6 +113,13 @@ function scheduleEmoteExpiry(room) {
   if(!pending.length)return;
   const expiresAt=Math.min(...pending.map(emote=>emote.sentAt+EMOTE_DURATION_MS));
   emoteExpiryTimer=setTimeout(()=>{patchEmotes();scheduleEmoteExpiry(state.room);},Math.max(0,expiresAt-Date.now()-timeOffset));
+}
+function scheduleAnnouncementExpiry(room) {
+  clearTimeout(announcementExpiryTimer);
+  const pending=(room?.announcements||[]).filter(item=>item.at+ANNOUNCEMENT_MS>Date.now()+timeOffset);
+  if(!pending.length)return;
+  const expiresAt=Math.max(...pending.map(item=>item.at+ANNOUNCEMENT_MS));
+  announcementExpiryTimer=setTimeout(()=>{render();scheduleAnnouncementExpiry(state.room);},Math.max(0,expiresAt-Date.now()-timeOffset));
 }
 function emoteKey() {
   return JSON.stringify([(state.room?.emotes||[]).filter(emote=>emote.sentAt+EMOTE_DURATION_MS>Date.now()+timeOffset),ui.emoteMenu,ui.emoteBusy,ui.receiveEmotes,emoteReadyAt]);
@@ -136,10 +144,10 @@ async function sendEmote(text) {
   } catch(error) {toast(error.message);}
   finally {ui.emoteBusy=false;patchEmotes();}
 }
-async function login(name, account = false) {
-  const data=await api('/session',account ? {account:true} : {name,token:typeof token==='string'?token:null});
-  token=data.account?accountSession:data.token;self=data.self;moves=data.moves;reflectable=data.reflectable;resourceNames=data.resourceNames;
-  if(data.account)sessionStorage.removeItem('zaizai-token');else sessionStorage.setItem('zaizai-token',token);
+async function login(name) {
+  const data=await api('/session',{name,token});
+  token=data.token;self=data.self;moves=data.moves;reflectable=data.reflectable;resourceNames=data.resourceNames;
+  sessionStorage.setItem('zaizai-token',token);
   const usePolling = location.hostname.endsWith('.trycloudflare.com');
   events?.close();
   acceptState(await api(usePolling?'/state?poll=1':'/state'));
@@ -150,8 +158,8 @@ async function login(name, account = false) {
     events={close(){closed=true;clearTimeout(timer);controller.abort();}};
     const poll=async()=>{
       try {
-        const response=await fetch('/api/state?poll=1',{headers:identityHeaders(),signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]),cache:'no-store'});
-        if(response.status===401){events.close();token=null;self=null;state={rooms:[],room:null};sessionStorage.removeItem('zaizai-token');render();return;}
+        const response=await fetch('/api/state?poll=1',{headers:{Authorization:`Bearer ${token}`},signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]),cache:'no-store'});
+        if(response.status===401){events.close();token=null;self=null;sessionStorage.removeItem('zaizai-token');render();return;}
         if(!response.ok)throw new Error('State request failed');
         const next=await response.json();
         if(!closed){
@@ -166,13 +174,10 @@ async function login(name, account = false) {
     poll();
     return;
   }
-  events=new EventSource(token===accountSession?'/api/events':`/api/events?token=${encodeURIComponent(token)}`);
+  events=new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
   events.addEventListener('state',event=>{try{acceptState(JSON.parse(event.data));}catch(e){console.error(e);}});
   events.onopen=()=>setConnection(true);
-  events.onerror=()=>{
-    setConnection(false);
-    if(token===accountSession&&events.readyState===EventSource.CLOSED)void api('/state').catch(()=>{});
-  };
+  events.onerror=()=>setConnection(false);
 }
 function setConnection(connected) {
   $('#connection').classList.toggle('offline',!connected);
@@ -275,11 +280,6 @@ function render() {
     try{el.setSelectionRange(selectionStart,selectionEnd);}catch{}
   }
   $('#user-button').classList.toggle('hidden',!self);
-  for (const kind of ['login', 'register']) {
-    const link = $('#nav-account-' + kind);
-    link.classList.toggle('hidden', !accountsEnabled || !self || token===accountSession || !!state.room || !!tutorial);
-    link.href = accountHref(kind);
-  }
   $('#user-button').innerHTML=self?`<span class="tiny-avatar">${avatar(0)}</span><span>${esc(self.name)}</span>`:'';
   document.title=state.room?`${state.room.name} · 仔仔竞技场`:'仔仔 · ZAIZAI ARENA';
   tick();
@@ -340,15 +340,8 @@ function showTutorialResult(){
   openModal(`${modalHeader('TRAINING MATCH',result.title)}<p class="modal-description">机器人出了${robotMove==='charge'?'仔':'防'}。${result.explanation}</p><div class="modal-actions"><button class="secondary-button" data-act="tutorial-replay">再来一次</button><button class="primary-button" data-act="tutorial-exit">退出新手教程</button></div>`);
 }
 
-function accountHref(kind) {
-  const room = new URLSearchParams(location.search).get('room');
-  return '/auth/' + kind + (room ? '?' + new URLSearchParams({ room }) : '');
-}
-function showGuestLogin(){
-  openModal(`${modalHeader('GUEST LOGIN','游客登录')}<form id="login-form" aria-label="游客登录"><label class="field-label" for="nickname">临时昵称</label><input class="form-input" id="nickname" name="nickname" placeholder="你的临时昵称" maxlength="12" required autocomplete="nickname" autofocus><p class="modal-description">取个名字就能和朋友开玩。</p><button class="primary-button full-width" type="submit">进入大厅 ${icon('arrow',18)}</button></form>`);
-}
 function landing(){
-  return `<section class="welcome"><div class="welcome-copy"><div class="pill"><i class="live-dot"></i> 随时开一局，朋友即对手</div><h1>蓄一手。<br>等一个<span class="accent">好时机<span class="title-star">✳</span></span>。</h1><p class="welcome-description">看似简单的出招，意想不到的反击。<br>叫上朋友，在这一回合，猜透彼此。</p><div class="login-card home-entry">${accountsEnabled?`<div class="home-entry-row"><a id="account-login" class="primary-button" href="${accountHref('login')}">玄天账号登录</a><a id="account-register" class="secondary-button" href="${accountHref('register')}">注册</a></div>`:''}<button type="button" class="secondary-button home-guest" data-act="guest-login">游客登录</button><div class="home-entry-row"><button class="secondary-button" type="button" data-act="rules">玩法手册</button><button class="secondary-button" type="button" data-act="tutorial-start">新手教程</button></div></div><div class="welcome-facts"><span>${icon('users',17)} 2–8 人同场</span><span>${icon('clock',17)} 同时出招</span><span>♧ 好友联机</span></div></div><div class="welcome-art"><div class="art-grid"></div><div class="art-orbit orbit-one"></div><div class="art-orbit orbit-two"></div><span class="art-coordinate">ARENA_001 / READY TO PLAY</span><span class="floating-tag tag-top">✦ 蓄力中…</span><div class="hero-mascot mascot-one">${avatar(0)}<span class="hero-name">仔仔 <i>READY</i></span></div><div class="hero-mascot mascot-two">${avatar(1)}<span class="hero-name">小蓝 <i>READY</i></span></div><div class="hero-mascot mascot-three">${avatar(2)}<span class="hero-name">橘子 <i>READY</i></span></div><div class="hero-burst">✹</div><span class="floating-tag tag-bottom">下一招，你猜？ ${icon('arrow',16)}</span><div class="art-caption"><span class="live-dot"></span> EVERY ROUND IS A MIND GAME.</div></div></section><section class="onboarding-strip"><div class="strip-heading"><span class="eyebrow">EASY TO PLAY. HARD TO PREDICT.</span><h2>三步，就入局。</h2></div><div><span class="step-number">01</span><h3>叫上你的搭子</h3><p>创建房间，分享链接，集合。</p></div><div><span class="step-number">02</span><h3>悄悄锁定招式</h3><p>蓄力、防御或攻击，同时亮招。</p></div><div><span class="step-number">03</span><h3>活到最后一刻</h3><p>见招拆招，成为最后的幸存者。</p></div></section>`;
+  return `<section class="welcome"><div class="welcome-copy"><div class="pill"><i class="live-dot"></i> 随时开一局，朋友即对手</div><h1>蓄一手。<br>等一个<span class="accent">好时机<span class="title-star">✳</span></span>。</h1><p class="welcome-description">看似简单的出招，意想不到的反击。<br>叫上朋友，在这一回合，猜透彼此。</p><form id="login-form" class="login-card"><label for="nickname">先给自己起个名字<span>无需注册，即刻开玩</span></label><div class="login-input-row"><span class="input-icon">${icon('users')}</span><input id="nickname" name="nickname" data-preserve placeholder="你的临时昵称" maxlength="12" required autocomplete="nickname" aria-label="临时昵称"></div><div class="login-actions"><button class="primary-button login-enter" type="submit">进入大厅 ${icon('arrow',18)}</button><button class="rules-highlight" type="button" data-act="rules"><span class="nav-icon">▤</span> 玩法手册</button></div><small>这个名字只会显示在对局中，刷新页面可继续连接。</small></form><div class="welcome-facts"><span>${icon('users',17)} 2–8 人同场</span><span>${icon('clock',17)} 同时出招</span><span>♧ 好友联机</span></div></div><div class="welcome-art"><div class="art-grid"></div><div class="art-orbit orbit-one"></div><div class="art-orbit orbit-two"></div><span class="art-coordinate">ARENA_001 / READY TO PLAY</span><span class="floating-tag tag-top">✦ 蓄力中…</span><div class="hero-mascot mascot-one">${avatar(0)}<span class="hero-name">仔仔 <i>READY</i></span></div><div class="hero-mascot mascot-two">${avatar(1)}<span class="hero-name">小蓝 <i>READY</i></span></div><div class="hero-mascot mascot-three">${avatar(2)}<span class="hero-name">橘子 <i>READY</i></span></div><div class="hero-burst">✹</div><span class="floating-tag tag-bottom">下一招，你猜？ ${icon('arrow',16)}</span><div class="art-caption"><span class="live-dot"></span> EVERY ROUND IS A MIND GAME.</div></div></section><section class="onboarding-strip"><div class="strip-heading"><span class="eyebrow">EASY TO PLAY. HARD TO PREDICT.</span><h2>三步，就入局。</h2></div><div><span class="step-number">01</span><h3>叫上你的搭子</h3><p>创建房间，分享链接，集合。</p></div><div><span class="step-number">02</span><h3>悄悄锁定招式</h3><p>蓄力、防御或攻击，同时亮招。</p></div><div><span class="step-number">03</span><h3>活到最后一刻</h3><p>见招拆招，成为最后的幸存者。</p></div></section>`;
 }
 function lobby(){
   const rooms=state.rooms.filter(r=>(ui.filter==='all'||['waiting','finished'].includes(r.phase))&&`${r.name} ${r.id} ${r.hostName}`.toLowerCase().includes(ui.search.toLowerCase()));
@@ -365,7 +358,7 @@ function arenaPage(room){
   const alive=room.players.filter(p=>p.hp>0);
   const host=room.hostId===self.id;
   const phaseNames={waiting:'等待玩家',selecting:'秘密选招',interrupt:'流星锤封锁',reveal:'亮招 · 结算',finished:'本局结束'};
-  return `<div class="game-room"><div class="game-layout"><section class="battle-panel"><div class="battle-toolbar"><div class="battle-toolbar-main"><span class="battle-round"><i class="live-dot"></i> ${inGame?'ROUND '+String(room.round).padStart(2,'0'):'THE ARENA'} <b>/</b> ${inGame?alive.length+' 人存活':room.players.filter(p=>!p.left).length+' / '+room.capacity+' 人'} <small>${phaseNames[room.phase]}</small></span><span class="battle-instruction">${room.phase==='selecting'&&!room.ownAction&&me.hp>0?(alive.length===2?'选择招式 → 默认对手 → 锁定':'选择招式 → 点击目标 → 锁定'):room.phase==='interrupt'&&room.ownAction?.move==='meteor'?'点击头像选择封锁目标（包括自己）':'序号逆时针排列 · 自己始终在最下方'}</span></div><div class="battle-room-tools"><span class="battle-room-name" title="${esc(room.name)}">${esc(room.name)}</span>${!inGame&&host?'<select id="capacity-select" aria-label="调整房间人数" '+disabled(ui.busy)+'>'+Array.from({length:7},(_,i)=>i+2).map(n=>'<option value="'+n+'" '+(n===room.capacity?'selected':'')+' '+disabled(n>0&&n<room.players.filter(p=>!p.left).length)+'>'+n+' 人</option>').join('')+'</select>':''}<button class="icon-button" data-act="sound" title="${ui.sound?'关闭':'开启'}音效" aria-label="${ui.sound?'关闭':'开启'}音效">${icon(ui.sound?'sound':'mute')}</button><button class="icon-button" data-act="invite" title="邀请朋友" aria-label="邀请朋友">${icon('copy')}</button><button class="icon-button" data-act="leave" title="退出房间" aria-label="退出房间">${icon('exit')}</button></div></div><div class="arena ${room.phase==='reveal'&&room.result?.hasDamage?'arena-damage':''}"><button class="arena-panel-button" data-act="show-leaderboard">${icon('trophy',15)} 排行榜</button><button class="history-button" data-act="show-history">${icon('clock',15)} 战况记录</button><div class="arena-circle circle-outer"></div><div class="arena-circle circle-inner"></div><div class="arena-cross horizontal"></div><div class="arena-cross vertical"></div><span class="arena-wordmark">ZAIZAI / ARENA</span>${renderSeats(room,inGame)}  ${renderEmoteControls()}<div class="arena-hud">${renderCenter(room,me)}</div><div class="arena-controls">${inGame?arsenal(room,me):`<div class="center-welcome"><span class="center-symbol">✳</span><h2>${room.phase==='finished'?'好戏，还可以再来一场':'人齐了，就开场'}</h2><p>所有在房玩家准备后自动开局</p><button class="${me.ready?'secondary-button prepared':'primary-button'}" data-act="ready" ${disabled(ui.busy)}>${icon(me.ready?'check':'arrow',16)} ${me.ready?'已准备 · 点击取消':'我准备好了'}</button></div>`}</div></div><div class="battle-caption"><span>↶ 序号从小到大 · 逆时针环绕</span><span class="match-progress">第 ${room.gameNumber||1} 局 · ${inGame?'第 '+room.round+' 回合':'全员准备自动开局'}</span><div class="battle-caption-actions"><button class="text-button" data-act="rules">全部招式 ${icon('arrow',12)}</button></div></div></section></div></div>`;
+  return `<div class="game-room"><div class="game-layout"><section class="battle-panel"><div class="battle-toolbar"><div class="battle-toolbar-main"><span class="battle-round"><i class="live-dot"></i> ${inGame?'ROUND '+String(room.round).padStart(2,'0'):'THE ARENA'} <b>/</b> ${inGame?alive.length+' 人存活':room.players.filter(p=>!p.left).length+' / '+room.capacity+' 人'} <small>${phaseNames[room.phase]}</small></span><span class="battle-instruction">${room.phase==='selecting'&&!room.ownAction&&me.hp>0?(alive.length===2?'选择招式 → 默认对手 → 锁定':'选择招式 → 点击目标 → 锁定'):room.phase==='interrupt'&&room.ownAction?.move==='meteor'?'点击头像选择封锁目标（包括自己）':'序号逆时针排列 · 自己始终在最下方'}</span></div><div class="battle-room-tools"><span class="battle-room-name" title="${esc(room.name)}">${esc(room.name)}</span>${!inGame&&host?'<select id="capacity-select" aria-label="调整房间人数" '+disabled(ui.busy)+'>'+Array.from({length:7},(_,i)=>i+2).map(n=>'<option value="'+n+'" '+(n===room.capacity?'selected':'')+' '+disabled(n>0&&n<room.players.filter(p=>!p.left).length)+'>'+n+' 人</option>').join('')+'</select>':''}<button class="icon-button" data-act="sound" title="${ui.sound?'关闭':'开启'}音效" aria-label="${ui.sound?'关闭':'开启'}音效">${icon(ui.sound?'sound':'mute')}</button><button class="icon-button" data-act="invite" title="邀请朋友" aria-label="邀请朋友">${icon('copy')}</button><button class="icon-button" data-act="leave" title="退出房间" aria-label="退出房间">${icon('exit')}</button></div></div><div class="arena ${room.phase==='reveal'&&room.result?.hasDamage?'arena-damage':''}"><button class="arena-panel-button" data-act="show-leaderboard">${icon('trophy',15)} 排行榜</button><button class="history-button" data-act="show-history">${icon('clock',15)} 战况记录</button><div class="arena-circle circle-outer"></div><div class="arena-circle circle-inner"></div><div class="arena-cross horizontal"></div><div class="arena-cross vertical"></div><span class="arena-wordmark">ZAIZAI / ARENA</span>${renderSeats(room,inGame)}  ${renderEmoteControls()}${renderAnnouncements(room)}<div class="arena-hud">${renderCenter(room,me)}</div><div class="arena-controls">${inGame?arsenal(room,me):`<div class="center-welcome"><span class="center-symbol">✳</span><h2>${room.phase==='finished'?'好戏，还可以再来一场':'人齐了，就开场'}</h2><p>所有在房玩家准备后自动开局</p><button class="${me.ready?'secondary-button prepared':'primary-button'}" data-act="ready" ${disabled(ui.busy)}>${icon(me.ready?'check':'arrow',16)} ${me.ready?'已准备 · 点击取消':'我准备好了'}</button></div>`}</div></div><div class="battle-caption"><span>↶ 序号从小到大 · 逆时针环绕</span><span class="match-progress">第 ${room.gameNumber||1} 局 · ${inGame?'第 '+room.round+' 回合':'全员准备自动开局'}</span><div class="battle-caption-actions"><button class="text-button" data-act="rules">全部招式 ${icon('arrow',12)}</button></div></div></section></div></div>`;
 }
 
 function roomPage(room){
@@ -452,6 +445,19 @@ function renderEmoteControls(){
   return `<div class="emote-controls" style="left:calc(50% + 37px);top:calc(86% - 37px)" data-menu-open="${ui.emoteMenu}">${ownEmote?`<span class="emote-bubble emote-own-bubble" aria-live="polite">${esc(ownEmote.text)}</span>`:''}<button class="emote-launcher" data-act="toggle-emote-menu" aria-label="发送表情" aria-expanded="${ui.emoteMenu}" title="发送表情">☺</button>${ui.emoteMenu?`<div class="emote-menu" role="group" aria-label="选择表情">${EMOTES.map(text=>`<button class="emote-option" data-act="send-emote" data-text="${text}" ${disabled(ui.emoteBusy||remaining>0)}>${esc(text)}</button>`).join('')}<button class="emote-receive" data-act="toggle-emote-receive">${ui.receiveEmotes?'屏蔽其他人的表情':'恢复显示其他人的表情'}</button><span class="emote-cooldown"${remaining?'':' hidden'}>还需 ${remaining} 秒</span></div>`:''}</div>`;
 }
 function meAlive(room){return room.players.some(p=>p.id===self.id&&p.hp>0);}
+// Screen broadcasts: only the headline inside the quotes, sized as large as the arena allows.
+function activeAnnouncements(room=state.room){
+  return (room?.announcements||[]).filter(item=>Date.now()+timeOffset-item.at<ANNOUNCEMENT_MS);
+}
+function announcing(){return activeAnnouncements().length>0;}
+function renderAnnouncements(room){
+  const items=activeAnnouncements(room);
+  if(!items.length){renderedAnnouncementKey='';return '';}
+  const key=items.map(item=>item.id).join('|');
+  const animate=key!==renderedAnnouncementKey;
+  renderedAnnouncementKey=key;
+  return `<div class="arena-announcement${animate?'':' announce-static'}" role="status" aria-live="assertive">${items.map(item=>`<span>${esc(item.text)}</span>`).join('')}</div>`;
+}
 function renderCenter(room,me){
   if(room.phase==='waiting')return '<span class="eyebrow">WAITING FOR PLAYERS</span><h2>等待开场</h2><span class="center-badge">'+room.players.filter(p=>p.ready&&!p.left).length+' / '+room.players.filter(p=>!p.left).length+' 已准备</span>';
   if(room.phase==='finished'){
@@ -515,6 +521,8 @@ function showLeave(){
 document.addEventListener('click',async event=>{
   const el=event.target.closest('[data-act]');if(!el||el.disabled)return;
   const act=el.dataset.act,id=el.dataset.id;
+  // Screen broadcasts lock every play action while they are on screen.
+  if(announcing()&&act!=='close-modal')return;
   if(act==='close-modal')return dialog.close();
   if(act==='tutorial-start')return startTutorial();
   if(act==='tutorial-replay')return tutorialReplay();
@@ -522,7 +530,6 @@ document.addEventListener('click',async event=>{
   if(act==='tutorial-interrupt')return tutorialInterrupt(id);
   if(act==='tutorial-exit'){tutorial=null;dialog.close();render();return;}
   if(act==='tutorial-move')return tutorialMove(id);
-  if(act==='guest-login')return showGuestLogin();
   if(act==='rules')return showRules();
   if(act==='show-history')return openModal(`${modalHeader('ROUND HISTORY','战况记录')}${logPanel(state.room)}`,'wide');
   if(act==='show-leaderboard')return openModal(`${modalHeader('ROOM RANKING','排行榜')}${leaderboardPanel(state.room)}`);
@@ -552,16 +559,8 @@ document.addEventListener('click',async event=>{
   if(act==='submit-action')return command('/game/action',{round:state.room.round,move:ui.move,target:ui.target,reflect:ui.reflect});
   if(act==='interrupt')return command('/game/interrupt',{round:state.room.round,target:ui.interruptTarget});
   if(act==='signout'){
-    if(token===accountSession){
-      try {
-        const res=await fetch('/auth/logout',{method:'POST'});
-        if(!res.ok)throw new Error('退出失败，请重试。');
-        if(!(await res.json()).revoked)toast('已退出仔仔。暂未能通知账号中心，可在主站退出所有设备。');
-      }catch(e){toast(e.message);return;}
-    }else{
-      if(state.room)await command('/rooms/leave');
-      if(state.room)return;
-    }
+    if(state.room)await command('/rooms/leave');
+    if(state.room)return;
     events?.close();token=null;self=null;tutorial=null;sessionStorage.removeItem('zaizai-token');state={rooms:[],room:null};dialog.close();render();
   }
 });
@@ -570,14 +569,9 @@ document.addEventListener('submit',async event=>{
   if(!['login-form','join-form','create-form'].includes(form.id))return;
   event.preventDefault();
   if(form.id==='login-form'){
-    const input=form.elements.nickname, name=input.value.trim(), button=form.querySelector('button');
-    if(button.disabled)return;
-    if(!name){input.value='';input.reportValidity();return;}
-    button.disabled=true;
-    try{await login(name);if(dialog.contains(form))dialog.close();}
-    catch(e){toast(e.message);input.focus();}
-    finally{button.disabled=false;}
-    return;
+    const name=$('#nickname').value.trim();if(!name)return;
+    const button=form.querySelector('button');button.disabled=true;button.textContent='正在进入…';
+    try{await login(name);}catch(e){toast(e.message);render();}return;
   }
   if(form.id==='join-form')return command('/rooms/join',{roomId:$('#join-code').value.trim()});
   if(form.id==='create-form'){
@@ -597,9 +591,7 @@ document.addEventListener('focusout',()=>{
     if(deferredRender&&!document.activeElement?.matches('select')){deferredRender=false;render();}
   },0);
 });
-$('#user-button').addEventListener('click',()=>openModal(token===accountSession
-  ? `${modalHeader('XUANTIAN ACCOUNT',esc(self.name))}<p class="modal-description">已登录玄天账号，已完成的联机对局会记录到账号中心。</p><button class="secondary-button full-width" data-act="signout">${state.room?'退出房间并退出登录':'退出仔仔登录'}</button>`
-  : `${modalHeader('TEMPORARY IDENTITY','这一局，你是 '+esc(self.name))}<p class="modal-description">无需账号。昵称只用于对局展示，刷新页面可以重连。每个浏览器标签页使用独立的临时身份。</p><button class="secondary-button full-width" data-act="signout">${state.room?'退出房间并更换昵称':'更换临时昵称'} ${icon('arrow',17)}</button>`));
+$('#user-button').addEventListener('click',()=>openModal(`${modalHeader('TEMPORARY IDENTITY','这一局，你是 '+esc(self.name))}<p class="modal-description">无需账号。昵称只用于对局展示，刷新页面可以重连。每个浏览器标签页使用独立的临时身份。</p><button class="secondary-button full-width" data-act="signout">${state.room?'退出房间并更换昵称':'更换临时昵称'} ${icon('arrow',17)}</button>`));
 dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();}});
 function tick(){
   const emoteRemaining=Math.max(0,Math.ceil((emoteReadyAt-Date.now())/1000));
@@ -613,21 +605,4 @@ function tick(){
 setInterval(tick,200);
 rulesReady=api('/rules').then(data=>{moves=data.moves;reflectable=data.reflectable;resourceNames=data.resourceNames;}).catch(error=>{console.error(error);});
 render();
-async function restoreIdentity(){
-  const params=new URLSearchParams(location.search);
-  if(params.get('account')==='failed'){
-    params.delete('account');history.replaceState({},'',location.pathname+(params.size?'?'+params:''));
-    toast('玄天账号登录未完成，请重试。');
-  }
-  const guest=token;
-  try{
-    const status=await fetch('/auth/session',{signal:AbortSignal.timeout(3000)}).then(res=>res.json());
-    accountsEnabled=status.enabled;render();
-    if(status.signedIn&&!self){await login(undefined,true);return;}
-  }catch(e){if(accountsEnabled)toast(e.message);}
-  if(guest&&!self){
-    token=guest;
-    try{await login();}catch(e){token=null;self=null;sessionStorage.removeItem('zaizai-token');render();toast(e.message);}
-  }
-}
-restoreIdentity();
+if(token)login().catch(e=>{token=null;self=null;sessionStorage.removeItem('zaizai-token');render();toast(e.message);});
