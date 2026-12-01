@@ -1,19 +1,19 @@
-.ladder-page .hero-copy p{color:var(--muted);max-width:38ch}
 .ladder-emblem{font-size:clamp(35px,8vw,95px);color:var(--accent)}
 .ladder-board{margin-top:14px}
 .ladder-board .record-empty,.ladder-board button{margin-top:12px}
 .ladder-board table{border-collapse:collapse;table-layout:fixed;width:100%;margin-top:12px}
 .ladder-board th,.ladder-board td{padding:10px clamp(6px,2vw,16px);text-align:left;border-bottom:1px solid var(--edge)}
 .ladder-board th{color:var(--muted);font-size:12px}
-.ladder-board th:first-child{width:clamp(45px,12vw,88px)}
-.ladder-board th:last-child{width:clamp(75px,26vw,140px)}
-.ladder-board :is(th,td):last-child{text-align:right}
+.ladder-board th:first-child{width:clamp(35px,8vw,82px)}
+.ladder-board th:nth-child(n+3){width:clamp(42px,13vw,120px)}
+.ladder-board :is(th,td):nth-child(n+3){text-align:right;font-variant-numeric:tabular-nums}
 .ladder-board td{overflow-wrap:anywhere}
-.ladder-board td:first-child,.ladder-board td:last-child{font-variant-numeric:tabular-nums}
-.ladder-board td:last-child{color:var(--accent);font-weight:700}
+.ladder-board td:first-child{font-variant-numeric:tabular-nums}
+.ladder-board td:nth-child(3){color:var(--accent);font-weight:700}
 .ladder-board tr:nth-child(-n+3) td:first-child{color:var(--accent);font-weight:700}
 @media(max-width:540px){
   .ladder-page .profile-hero{grid-template-columns:minmax(0,1fr) 92px}
   .ladder-page .profile-emblem{width:65px}
-  .ladder-page .hero-copy p{font-size:13px}
+  .ladder-board th,.ladder-board td{padding-inline:3px}
+  .ladder-board td{font-size:13px}
 }

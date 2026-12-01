@@ -4,11 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101613">
-  <title>仔仔 · 终身天梯排行榜</title>
+  <title>仔仔 · 天梯排行榜</title>
+  <link rel="icon" href="/favicon.svg">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/profile.css?v=3">
-  <link rel="stylesheet" href="/leaderboard.css">
-  <script src="/leaderboard.js" defer></script>
+  <link rel="stylesheet" href="/leaderboard.css?v=2">
+  <script src="/leaderboard.js?v=2" defer></script>
 </head>
 <body class="profile-page ladder-page">
   <header class="site-header profile-header">
@@ -18,9 +19,8 @@
   <main class="profile-layout">
     <section class="profile-hero" aria-labelledby="ladder-title">
       <div class="hero-copy">
-        <span class="profile-kicker"><i class="live-dot"></i> ALL-TIME LADDER</span>
-        <h1 id="ladder-title">终身天梯排行榜</h1>
-        <p>好友房间 · 玄天账号天梯分长期累计，不分赛季。</p>
+        <span class="profile-kicker"><i class="live-dot"></i> LADDER</span>
+        <h1 id="ladder-title">天梯排行榜</h1>
       </div>
       <div class="profile-emblem" aria-hidden="true"><div class="emblem-ring"></div><span class="ladder-emblem">✦</span></div>
     </section>
@@ -29,7 +29,7 @@
       <p class="record-empty" id="ladder-status" role="status">正在读取排行榜…</p>
       <button class="secondary-button" type="button" id="ladder-retry" hidden>重试</button>
       <table id="ladder-table" hidden>
-        <thead><tr><th scope="col">排名</th><th scope="col">玩家</th><th scope="col">天梯分</th></tr></thead>
+        <thead><tr><th scope="col">排名</th><th scope="col">玩家</th><th scope="col" aria-sort="descending">天梯分</th><th scope="col">总场次</th><th scope="col">总胜场</th><th scope="col">胜率</th></tr></thead>
         <tbody id="ladder-rows"></tbody>
       </table>
     </section>

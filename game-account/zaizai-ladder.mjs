@@ -32,6 +32,10 @@ export function readLeaderboard(data) {
       throw new Error('无效的排行榜条目。');
     }
     ids.add(row.userId);
-    return { name: row.username, rating: row.rating };
+    const hasStats = Object.hasOwn(row, 'games') || Object.hasOwn(row, 'wins');
+    if (hasStats && (!isRating(row.games) || !isRating(row.wins) || row.wins > row.games)) {
+      throw new Error('无效的排行榜战绩。');
+    }
+    return { name: row.username, rating: row.rating, games: row.games ?? null, wins: row.wins ?? null };
   }).sort((a, b) => b.rating - a.rating).slice(0, 100);
 }

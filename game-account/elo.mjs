@@ -1,5 +1,8 @@
 export const ZAIZAI_INITIAL_RATING = 1200;
 export const ZAIZAI_ELO_K = 32;
+const PROTECTION_END_RATING = 1500;
+const MAX_PROTECTION = 0.25;
+
 export function calculateMultiplayerElo(players, ratings, placements, { allEliminatedTogether = false } = {}) {
   if (players.length < 2 || allEliminatedTogether) return Object.fromEntries(players.map(player => [player.id, 0]));
   const raw = players.map((player, index) => {
@@ -13,20 +16,20 @@ export function calculateMultiplayerElo(players, ratings, placements, { allElimi
       const expected = 1 / (1 + 10 ** (difference / 400));
       delta += ZAIZAI_ELO_K * (score - expected) / (players.length - 1);
     }
-    return { id: player.id, value: Math.max(-ratings[player.id], delta) };
+    const floor = Math.floor(delta);
+    return { id: player.id, floor, fraction: delta - floor };
   });
-  // Reduce gains proportionally when the rating floor prevents an equal loss.
-  const gains = raw.reduce((sum, p) => sum + Math.max(0, p.value), 0);
-  const losses = raw.reduce((sum, p) => sum + Math.max(0, -p.value), 0);
-  for (const p of raw) {
-    if (p.value > 0) p.value *= Math.min(1, losses / gains);
-    p.floor = Math.floor(p.value);
-    p.fraction = p.value - p.floor;
-  }
+  // Round the base Elo to zero sum before applying each player's protection.
   let remaining = -raw.reduce((sum, player) => sum + player.floor, 0);
   raw.sort((a, b) => b.fraction - a.fraction || a.id.localeCompare(b.id));
   for (let i = 0; i < raw.length && remaining > 0; i++, remaining--) raw[i].floor++;
-  return Object.fromEntries(raw.map(player => [player.id, player.floor || 0]));
+  return Object.fromEntries(raw.map(({ id, floor: base }) => {
+    const progress = (PROTECTION_END_RATING - ratings[id]) / (PROTECTION_END_RATING - ZAIZAI_INITIAL_RATING);
+    const protection = MAX_PROTECTION * Math.max(0, Math.min(1, progress));
+    const sign = Math.sign(base);
+    const delta = sign * Math.round(Math.abs(base) * (1 + sign * protection));
+    return [id, Math.max(-ratings[id], delta) || 0];
+  }));
 }
 
 export function placementsByElimination(players, eliminationRounds) {

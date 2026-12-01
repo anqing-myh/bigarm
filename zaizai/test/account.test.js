@@ -12,10 +12,10 @@ import { accountTests } from '../../game-account/test-suite.mjs';
 
 accountTests('zaizai', createServer);
 
-test('multiplayer Elo rounds to zero-sum for 2–8 players', () => {
+test('multiplayer Elo without protection rounds to zero-sum for 2–8 players', () => {
   for (let count = 2; count <= 8; count++) {
     const players = Array.from({ length: count }, (_, id) => ({ id: 'p' + id }));
-    const ratings = Object.fromEntries(players.map(p => [p.id, 1200]));
+    const ratings = Object.fromEntries(players.map(p => [p.id, 1500]));
     const placements = Object.fromEntries(players.map((p, index) => [p.id, index]));
     const changes = calculateMultiplayerElo(players, ratings, placements);
     assert.equal(changes.p0, -16);
@@ -25,16 +25,25 @@ test('multiplayer Elo rounds to zero-sum for 2–8 players', () => {
   }
 });
 
+test('same-rating duel protection fades from 1200 to 1500', () => {
+  const players = [{ id: 'a' }, { id: 'b' }];
+  for (const [rating, win, loss] of [[1199, 20, -12], [1200, 20, -12],
+    [1350, 18, -14], [1500, 16, -16], [1600, 16, -16]]) {
+    assert.deepEqual(calculateMultiplayerElo(players, { a: rating, b: rating }, { a: 2, b: 1 }),
+      { a: win, b: loss });
+  }
+});
+
 test('eliminations tie by round; unequal Elo, simultaneous wipe, and zero floor', () => {
   const players = [{ id: 'a', hp: 0 }, { id: 'b', hp: 0 }, { id: 'guest', hp: 1 }];
   const placements = placementsByElimination(players, { a: 2, b: 2 });
   assert.deepEqual(placements, { a: 2, b: 2, guest: 3 });
   const registered = players.slice(0, 2);
   const changes = (ratings, ranks = placements, options) => calculateMultiplayerElo(registered, ratings, ranks, options);
-  assert.deepEqual(changes({ a: 1600, b: 1200 }), { a: -13, b: 13 });
+  assert.deepEqual(changes({ a: 1600, b: 1200 }), { a: -13, b: 16 });
   assert.deepEqual(changes({ a: 1600, b: 1200 }, placements, { allEliminatedTogether: true }), { a: 0, b: 0 });
-  assert.deepEqual(changes({ a: 0, b: 0 }, { a: 0, b: 1 }), { a: 0, b: 0 });
-  assert.deepEqual(changes({ a: 2, b: 0 }, { a: 0, b: 1 }), { a: -2, b: 2 });
+  assert.deepEqual(changes({ a: 0, b: 0 }, { a: 0, b: 1 }), { a: 0, b: 20 });
+  assert.deepEqual(changes({ a: 2, b: 0 }, { a: 0, b: 1 }), { a: -2, b: 20 });
   assert.deepEqual(calculateMultiplayerElo(registered.slice(0, 1), { a: 1200 }, placements), { a: 0 });
 });
 
@@ -45,11 +54,19 @@ test('account adapter rejects legacy or malformed responses and bounds the sorte
   assert.throws(() => readPlayerRating({ ...data, initialRating: 1000 }, 'a'));
   assert.throws(() => readPlayerRating(data, 'b'));
   assert.throws(() => readPlayerRating({ ...data, seasons: [{ season: 'alltime', rating: '1200' }] }, 'a'));
-  const players = Array.from({ length: 102 }, (_, i) => ({ userId: 'p' + i, username: 'Player ' + i, rating: 1200 + i }));
+  const players = Array.from({ length: 102 }, (_, i) => ({
+    userId: 'p' + i, username: 'Player ' + i, rating: 1200 + i, games: 102 - i, wins: 1
+  }));
   const board = readLeaderboard({ initialRating: 1200, season: 'alltime', players });
   assert.equal(board.length, 100);
-  assert.deepEqual(board[0], { name: 'Player 101', rating: 1301 });
+  assert.deepEqual(board[0], { name: 'Player 101', rating: 1301, games: 1, wins: 1 });
   assert.equal(board.at(-1).rating, 1202);
+  const { games, wins, ...legacy } = players[0];
+  assert.deepEqual(readLeaderboard({ initialRating: 1200, season: 'alltime', players: [legacy] }),
+    [{ name: 'Player 0', rating: 1200, games: null, wins: null }]);
+  for (const invalid of [{ ...legacy, wins }, { ...legacy, games, wins: games + 1 }, { ...legacy, games: '1', wins }]) {
+    assert.throws(() => readLeaderboard({ initialRating: 1200, season: 'alltime', players: [invalid] }));
+  }
   assert.throws(() => readLeaderboard({ initialRating: 1200, season: 'alltime', players: [players[0], players[0]] }));
   assert.throws(() => readLeaderboard({ initialRating: 1200, season: 'alltime', entries: players }));
 });
@@ -86,7 +103,11 @@ test('ZAIZAI room ladder: cross-session seats, guest winner, profile agreement a
         leaderboardReads++;
         if (!ladderOnline) return new Response(null, { status: 503 });
         return Response.json({ initialRating: 1200, season: 'alltime',
-          players: Object.entries(ratings).map(([userId, rating]) => ({ userId, username: userId.toUpperCase(), rating })) });
+          players: Object.entries(ratings).map(([userId, rating]) => {
+            const results = matches.flatMap(match => match.players.filter(player => player.userId === userId));
+            return { userId, username: userId.toUpperCase(), rating, games: results.length,
+              wins: results.filter(player => player.outcome === 'win').length };
+          }) });
       }
       assert.equal(url.pathname, '/api/game/zaizai/matches');
       const { players, matchId } = JSON.parse(req.body);
@@ -164,14 +185,16 @@ test('ZAIZAI room ladder: cross-session seats, guest winner, profile agreement a
   await play();
   await waitFor(() => matches.length === 2);
   assert.deepEqual(Object.fromEntries(matches[1].players.map(p => [p.userId, [p.outcome, p.ratingDelta]])),
-    { a: ['loss', 16], b: ['loss', -16] });
+    { a: ['loss', 20], b: ['loss', -12] });
   const summary = await profile(a);
-  assert.equal(summary.ladder, 1216);
-  assert.equal(summary.visits[0].ratingDelta, 16);
+  assert.equal(summary.ladder, 1220);
+  assert.equal(summary.visits[0].ratingDelta, 20);
   const detail = await (await req('/auth/profile/visit?id=' + summary.visits[0].id, a)).json();
-  assert.deepEqual(detail.matches.map(m => m.ratingDelta), [16]);
-  assert.equal((await profile(b)).visits[0].ratingDelta, -16);
-  const board = { players: [{ name: 'A', rating: 1216 }, { name: 'B', rating: 1184 }] };
+  assert.deepEqual(detail.matches.map(m => m.ratingDelta), [20]);
+  assert.equal((await profile(b)).visits[0].ratingDelta, -12);
+  const board = { players: [
+    { name: 'A', rating: 1220, games: 2, wins: 0 }, { name: 'B', rating: 1188, games: 2, wins: 0 }
+  ] };
   for (let i = 0; i < 2; i++) assert.deepEqual(await (await req('/auth/leaderboard')).json(), board);
   assert.equal(leaderboardReads, 2); // one failed lookup, then one cached success
   await command(b, 'leave');

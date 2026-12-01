@@ -70,15 +70,26 @@ try {
         await context.route('**/auth/leaderboard', route => boardFails
           ? route.fulfill({ status: 503, json: { error: 'unavailable' } })
           : route.fulfill({ json: { players: Array.from({ length: 100 }, (_, i) =>
-            ({ name: i === 0 ? '<b>' + 'LongName'.repeat(12) + '</b>' : '玩家 ' + i, rating: 1350 - i })) } }));
+            ({ name: i === 0 ? '<b>' + 'LongName'.repeat(12) + '</b>' : '玩家 ' + i, rating: 1350 - i,
+              games: i === 1 ? 0 : i === 2 ? null : 12, wins: i === 1 ? 0 : i === 2 ? null : 4 })) } }));
         await page.getByRole('link', { name: '天梯排行榜' }).click();
         await page.waitForURL('**/leaderboard');
+        assert.equal(favicon, '/favicon.svg');
+        assert.equal(await page.locator('link[rel=icon]').getAttribute('href'), favicon);
+        const iconResponse = await context.request.get(new URL(favicon, base).href);
+        assert.equal(iconResponse.status(), 200);
+        assert.match(iconResponse.headers()['content-type'], /^image\/svg\+xml/);
+        await page.getByRole('heading', { name: '天梯排行榜', exact: true }).waitFor();
+        assert.doesNotMatch(await page.locator('main').innerText(), /终身|好友房间/);
         await page.getByText('排行榜暂时不可用，请稍后重试。').waitFor();
         boardFails = false;
         await page.getByRole('button', { name: '重试' }).click();
         await page.locator('#ladder-rows tr').last().waitFor();
         assert.equal(await page.locator('#ladder-rows tr').count(), 100);
-        assert.equal(await page.locator('#ladder-rows tr:first-child td:last-child').textContent(), '1350');
+        const stats = n => page.locator('#ladder-rows tr').nth(n).locator('td').allTextContents();
+        assert.deepEqual((await stats(0)).slice(2), ['1350', '12', '4', '33.3%']);
+        assert.deepEqual((await stats(1)).slice(2), ['1349', '0', '0', '—']);
+        assert.deepEqual((await stats(2)).slice(2), ['1348', '—', '—', '—']);
         assert.equal(await page.locator('#ladder-rows b').count(), 0);
         for (const width of [320, 360, 1440]) {
           await page.setViewportSize({ width, height: 800 });

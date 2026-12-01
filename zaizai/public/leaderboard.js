@@ -2,6 +2,7 @@ const status = document.getElementById('ladder-status');
 const retry = document.getElementById('ladder-retry');
 const table = document.getElementById('ladder-table');
 const rows = document.getElementById('ladder-rows');
+const winRate = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
 
 async function load() {
   retry.hidden = true;
@@ -13,9 +14,10 @@ async function load() {
     if (!response.ok) throw new Error('leaderboard unavailable');
     const { players } = await response.json();
     if (!players.length) { status.textContent = '暂时还没有玩家上榜。'; return; }
-    rows.replaceChildren(...players.map(({ name, rating }, index) => {
+    rows.replaceChildren(...players.map(({ name, rating, games, wins }, index) => {
       const tr = document.createElement('tr');
-      for (const value of [index + 1, name, rating]) {
+      for (const value of [index + 1, name, rating, games ?? '—', wins ?? '—',
+        games > 0 && wins != null ? winRate.format(wins / games) : '—']) {
         tr.insertCell().textContent = value;
       }
       return tr;

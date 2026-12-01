@@ -19,8 +19,9 @@ const sessions = new Map();
 const rooms = new Map();
 const accountsByRoom = new WeakMap();
 const allowedFiles = new Set(['index.html', 'app.js', 'arena-fx.js', 'tutorial.js', 'styles.css', 'arena-layout.css',
-  'leaderboard.html', 'leaderboard.css', 'leaderboard.js']);
-const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+  'leaderboard.html', 'leaderboard.css', 'leaderboard.js', 'favicon.svg']);
+const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml; charset=utf-8' };
 const now = () => Date.now();
 const fail = message => { throw new Error(message); };
 const activeMembers = room => room.players.filter(p => !p.left);
