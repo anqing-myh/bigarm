@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>个人主页</title>
+  <link rel="stylesheet" href="/profile.css?v=1">
+  <script src="/profile.js?v=1" defer></script>
+</head>
+<body>
+  <header><a id="back" href="/">← 返回游戏</a><span id="brand"></span></header>
+  <main>
+    <h1>个人主页</h1>
+    <p id="status" role="status">正在读取个人记录…</p>
+    <p id="login-note" hidden><a href="/auth/login?next=profile">玄天账号登录</a>后即可查看个人战绩。</p>
+    <button id="retry" type="button" hidden>重试</button>
+    <section id="profile" hidden aria-label="个人记录">
+      <div class="summary">
+        <div><span>玄天账号</span><strong id="name"></strong></div>
+        <div><span>累计登录天数</span><strong id="days"></strong></div>
+        <div><span>天梯分数</span><strong id="rating">待开放</strong></div>
+      </div>
+      <p class="muted">登录天数按北京时间去重。此页的战绩从个人主页功能上线后开始统计。</p>
+      <section class="panel" aria-labelledby="matches-title">
+        <h2 id="matches-title">对局与近期战绩</h2>
+        <label for="mode">选择模式</label>
+        <select id="mode"></select>
+        <p id="mode-summary"></p>
+        <div id="records"></div>
+      </section>
+      <section class="panel">
+        <h2>成就</h2>
+        <p class="muted">成就系统待开放。</p>
+      </section>
+      <button id="logout" type="button">退出登录</button>
+    </section>
+  </main>
+</body>
+</html>

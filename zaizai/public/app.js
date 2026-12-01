@@ -623,9 +623,14 @@ document.addEventListener('focusout',()=>{
     if(deferredRender&&!document.activeElement?.matches('select')){deferredRender=false;render();}
   },0);
 });
-$('#user-button').addEventListener('click',()=>openModal(token===accountSession
-  ? `${modalHeader('XUANTIAN ACCOUNT',esc(self.name))}<p class="modal-description">已登录玄天账号，已完成的联机对局会记录到账号中心。</p><button class="secondary-button full-width" data-act="signout">${state.room?'退出房间并退出登录':'退出仔仔登录'}</button>`
-  : `${modalHeader('TEMPORARY IDENTITY','这一局，你是 '+esc(self.name))}<p class="modal-description">无需账号。昵称只用于对局展示，刷新页面可以重连。每个浏览器标签页使用独立的临时身份。</p><button class="secondary-button full-width" data-act="signout">${state.room?'退出房间并更换昵称':'更换临时昵称'} ${icon('arrow',17)}</button>`));
+$('#user-button').addEventListener('click',()=>{
+  if(token===accountSession){
+    if(state.room || tutorial) window.open('/profile?from=game','_blank','noopener');
+    else location.assign('/profile');
+    return;
+  }
+  openModal(`${modalHeader('TEMPORARY IDENTITY','这一局，你是 '+esc(self.name))}<p class="modal-description">无需账号。昵称只用于对局展示，刷新页面可以重连。每个浏览器标签页使用独立的临时身份。</p><button class="secondary-button full-width" data-act="signout">${state.room?'退出房间并更换昵称':'更换临时昵称'} ${icon('arrow',17)}</button>`);
+});
 dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();}});
 function tick(){
   const emoteRemaining=Math.max(0,Math.ceil((emoteReadyAt-Date.now())/1000));

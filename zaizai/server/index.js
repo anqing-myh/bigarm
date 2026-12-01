@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createGameAccount, rosterFor, duplicateAccountSeat } from '../../game-account/index.mjs';
+import { createGameAccount, rosterFor, duplicateAccountSeat, serveProfilePage } from '../../game-account/index.mjs';
 import { MOVES, REFLECTABLE, RESOURCE_NAMES, validateAction, payCosts, resolveRound, applyAvalanche, automaticAction, automaticInterrupt, screenAnnouncements } from './game.js';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
@@ -100,7 +100,10 @@ function lockMatch(room, result) {
     if (player.id === room.lastMatch.winnerId) room.scores[player.id].wins++;
   }
   const entry = accountsByRoom.get(room);
-  entry?.accounts.report(entry.matchId, entry.roster, room.lastMatch.winnerId, room.round);
+  entry?.accounts.report(entry.matchId, entry.roster, room.lastMatch.winnerId, room.round, {
+    roomName: room.name, gameNumber: room.gameNumber, winnerName: room.lastMatch.winnerName, endedAt: room.lastMatch.endedAt,
+    participants: room.lastMatch.players.map(({ name, hp }) => ({ name, hp }))
+  });
   return room.lastMatch;
 }
 function finishGame(room, result) {
@@ -189,6 +192,7 @@ function maybeStart(room) {
 function makePlayer(session, seat) { return { id: session.id, name: session.name, seat, connected: session.streams.size > 0 || session.pollUntil > now(), ready: false, hp: 1, energy: 0, hammers: 0, shields: 0, guards: 0, bannedMove: null, left: false }; }
 function leaveRoom(session) {
   const room = rooms.get(session.roomId);
+  if (room) accountsByRoom.get(room)?.accounts.exitRoom(session);
   session.roomId = null;
   if (!room) return;
   const player = room.players.find(p => p.id === session.id);
@@ -324,6 +328,7 @@ export function createServer(options = {}) {
             if (accounts.enabled) accountsByRoom.set(room, { accounts });
             rememberPlayer(room, room.players[0]);
             rooms.set(id, room); session.roomId = id;
+            accounts.enterRoom(session, room);
             break;
           }
           case '/api/rooms/join': {
@@ -343,6 +348,7 @@ export function createServer(options = {}) {
             target.players.sort((a, b) => a.seat - b.seat);
             rememberPlayer(target, player);
             session.roomId = target.id;
+            accounts.enterRoom(session, target);
             break;
           }
           case '/api/rooms/leave': leaveRoom(session); break;
@@ -395,6 +401,7 @@ export function createServer(options = {}) {
         return json(res, 200, { ok: true });
       }
       if (!['GET', 'HEAD'].includes(req.method)) return json(res, 405, { error: 'Method not allowed' });
+      if (await serveProfilePage(req, res, url.pathname)) return;
       if (url.pathname === '/tutorial-game.js') {
         const content = await readFile(new URL('./game.js', import.meta.url));
         res.writeHead(200, { 'Content-Type': mime['.js'], 'Cache-Control': 'no-cache' });
@@ -418,7 +425,10 @@ const cleanup = setInterval(() => {
   for (const [token, session] of sessions) if (!session.account && !session.streams.size && !session.roomId && session.lastSeen < now() - 86400000) sessions.delete(token);
   for (const [id, room] of rooms) if (!activeMembers(room).some(p => p.connected) && room.updatedAt < now() - 600000) {
     clearTimeout(room.timer);
-    for (const session of sessions.values()) if (session.roomId === id) session.roomId = null;
+    for (const session of sessions.values()) if (session.roomId === id) {
+      accountsByRoom.get(room)?.accounts.exitRoom(session);
+      session.roomId = null;
+    }
     rooms.delete(id);
   }
 }, 60000);

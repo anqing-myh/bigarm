@@ -29,6 +29,17 @@ try {
         signedIn = false;
         return route.fulfill({ json: { ok: true, revoked: true } });
       });
+      const match = { roomName: '测试房', gameNumber: 1, rounds: 2, outcome: 'win', endedAt: Date.now() };
+      await context.route('**/auth/profile', route => route.fulfill({ json: {
+        game, name: self.name, loginDays: 2, ladder: null, inRoom: false,
+        modes: [{ id: 'room', name: '好友房间', available: true, games: 2, wins: 1, losses: 1, draws: 0 },
+          { id: 'matching', name: '匹配', available: false, games: 0, wins: 0, losses: 0, draws: 0 }],
+        visits: game === 'zaizai' ? [{ id: 'visit', roomName: '测试房', games: 2, wins: 1, losses: 1, draws: 0, enteredAt: Date.now(), exitedAt: Date.now() }] : null,
+        matches: [match, { ...match, gameNumber: 2, outcome: 'loss' }]
+      } }));
+      await context.route('**/auth/profile/visit?*', route => route.fulfill({ json: {
+        matches: [match, { ...match, gameNumber: 2, outcome: 'loss' }], hasMore: false
+      } }));
       await context.route('**/api/session', route => {
         if (!route.request().postDataJSON().account) return route.continue();
         return route.fulfill({ json: { ...snapshot(), account: true } });
@@ -54,6 +65,18 @@ try {
       await page.reload();
       await page.locator('#user-button').filter({ hasText: self.name }).waitFor();
       await page.locator('#user-button').click();
+      await page.waitForURL('**/profile');
+      await page.getByText('2 天').waitFor();
+      if (game === 'zaizai') {
+        await page.getByText(/进入：.*退出：/).click();
+      }
+      const win = page.getByText('胜利', { exact: true }), loss = page.getByText('失败', { exact: true });
+      await win.waitFor();
+      assert.equal(await win.evaluate(el => getComputedStyle(el).color), 'rgb(255, 146, 146)');
+      assert.equal(await loss.evaluate(el => getComputedStyle(el).color), 'rgb(156, 200, 255)');
+      await page.getByLabel('选择模式').selectOption('matching');
+      await page.getByText('此模式待开放。').waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'profile fits on mobile');
       await page.getByRole('button', { name: /退出(仔仔|大臂)登录/ }).click();
       await page.locator('#account-login').waitFor();
       await page.getByRole('button', { name: '游客登录' }).click();

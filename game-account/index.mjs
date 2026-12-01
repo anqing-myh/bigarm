@@ -2,12 +2,26 @@ import { randomBytes, createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync, renameSync } from 'node:fs';
 import { readdir, readFile, unlink, rename } from 'node:fs/promises';
 import path from 'node:path';
+import { createProfileStore } from './profile-store.mjs';
 
 const random = () => randomBytes(32).toString('base64url');
 const FIVE_MINUTES = 300_000;
 const DAY = 86_400_000;
 const authText = /^[\w-]{43}$/;
-const accountPaths = new Set(['/auth/login', '/auth/register', '/auth/callback', '/auth/session', '/auth/logout']);
+const accountPaths = new Set(['/auth/login', '/auth/register', '/auth/callback', '/auth/session', '/auth/logout', '/auth/profile', '/auth/profile/visit']);
+const profileFiles = new Map([
+  ['/profile', ['profile.html', 'text/html']], ['/profile.css', ['profile.css', 'text/css']],
+  ['/profile.js', ['profile.js', 'text/javascript']]
+]);
+
+export async function serveProfilePage(req, res, pathname) {
+  const file = profileFiles.get(pathname);
+  if (!file) return false;
+  const content = await readFile(new URL('./' + file[0], import.meta.url));
+  res.writeHead(200, { 'Content-Type': file[1] + '; charset=utf-8', 'Cache-Control': 'no-cache' });
+  res.end(req.method === 'HEAD' ? undefined : content);
+  return true;
+}
 
 function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -17,7 +31,7 @@ function json(res, status, data) {
 export function rosterFor(members, sessions) {
   const ids = new Set(members.map(m => m.id));
   return [...sessions.values()].filter(s => ids.has(s.id) && s.account?.id && !s.account.revoked)
-    .map(s => ({ id: s.id, userId: s.account.id }));
+    .map(s => ({ id: s.id, userId: s.account.id, visitId: s.profileVisitId }));
 }
 
 export function duplicateAccountSeat(session, members, sessions) {
@@ -121,9 +135,16 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
     body, signal: AbortSignal.timeout(4500), redirect: 'error'
   });
   const outbox = enabled ? createOutbox(outboxDir, request, id, log, retryMs) : null;
+  const profiles = enabled ? createProfileStore(outboxDir, gameId) : null;
+  let closed = false;
+  function recordProfile(action) {
+    if (!profiles || closed) return;
+    try { action(profiles); } catch { log('无法保存个人主页记录。'); }
+  }
   const go = (res, url) => { res.writeHead(303, { Location: url }); res.end(); };
   const reference = room => /^[a-z0-9]{6}$/i.test(room || '') ? room.toUpperCase() : '';
-  const home = (room, failed) => {
+  const home = (room, failed, profile = false) => {
+    if (profile && !failed) return '/profile';
     const params = new URLSearchParams();
     if (room) params.set('room', room);
     if (failed) params.set('account', 'failed');
@@ -204,7 +225,10 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
     async requireCurrent(session, res) {
       if (!session?.account) return true;
       const status = await verify(session);
-      if (status === 200) return true;
+      if (status === 200) {
+        recordProfile(store => store.markLogin(session));
+        return true;
+      }
       if (status === 401) res.setHeader('Set-Cookie', cookie(sessionName, '', 0));
       json(res, status, { error: status === 401 ? '账号登录已失效，请重新登录。' : '账号中心暂不可用，可用游客身份继续游玩。' });
       return false;
@@ -217,6 +241,24 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
       if (req.method !== method) { json(res, 405, { error: '不支持的方法。' }); return true; }
       if (url.pathname === '/auth/session') {
         json(res, 200, { enabled, signedIn: !!getSession(req) });
+        return true;
+      }
+      if (url.pathname === '/auth/profile' || url.pathname === '/auth/profile/visit') {
+        const session = getSession(req);
+        if (!session) { json(res, 401, { error: '请先登录玄天账号。' }); return true; }
+        if (!await this.requireCurrent(session, res)) return true;
+        try {
+          if (url.pathname === '/auth/profile') json(res, 200, { game: gameId, ...profiles.overview(session) });
+          else {
+            const visitId = url.searchParams.get('id');
+            const page = Number(url.searchParams.get('page') ?? 0);
+            if (gameId !== 'zaizai' || !/^[a-f0-9-]{36}$/.test(visitId || '') || !Number.isInteger(page) || page < 0 || page > 10000) {
+              json(res, 404, { error: '房间记录不存在。' }); return true;
+            }
+            const result = profiles.visit(session.account.id, visitId, page);
+            json(res, result ? 200 : 404, result ?? { error: '房间记录不存在。' });
+          }
+        } catch { json(res, 503, { error: '暂时无法读取个人主页，请稍后重试。' }); }
         return true;
       }
       if (!enabled) { json(res, 404, { error: '当前未启用玄天账号。' }); return true; }
@@ -232,7 +274,8 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
         return true;
       }
       if (url.pathname === '/auth/login' || url.pathname === '/auth/register') {
-        if (getSession(req)) { go(res, home(reference(url.searchParams.get('room')))); return true; }
+        const profile = url.searchParams.get('next') === 'profile';
+        if (getSession(req)) { go(res, home(reference(url.searchParams.get('room')), false, profile)); return true; }
         clean();
         const browser = readCookie(req, proofName) || random();
         if (attempts.size >= 10_000 || [...attempts.values()].filter(a => a.browser === browser).length >= 12) {
@@ -240,7 +283,7 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
           return true;
         }
         const state = random(), verifier = random();
-        attempts.set(state, { browser, verifier, expiresAt: Date.now() + FIVE_MINUTES, room: reference(url.searchParams.get('room')) });
+        attempts.set(state, { browser, verifier, expiresAt: Date.now() + FIVE_MINUTES, room: reference(url.searchParams.get('room')), profile });
         const authorize = new URL('/authorize', originUrl);
         authorize.search = new URLSearchParams({ response_type: 'code', client_id: id, redirect_uri: redirectUri,
           state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' });
@@ -273,16 +316,22 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
         if (previous) { remove(previous); void revoke(previous.account); }
         const session = createSession(user.username);
         session.account = { id: user.id, cookie: random(), ...tokens };
+        recordProfile(store => store.markLogin(session));
         authenticated.set(session.account.cookie, session);
         res.setHeader('Set-Cookie', cookie(sessionName, session.account.cookie, 30 * DAY / 1000));
-        go(res, home(attempt.room));
+        go(res, home(attempt.room, false, attempt.profile));
       } catch {
         if (tokens) void revoke(tokens);
         go(res, home(attempt.room, true));
       }
       return true;
     },
-    report: (...args) => outbox?.report(...args),
-    close() { clearInterval(cleanup); outbox?.close(); }
+    enterRoom: (session, room) => recordProfile(store => store.enter(session, room)),
+    exitRoom: session => recordProfile(store => store.exit(session)),
+    report(matchId, roster, winnerId, rounds, details) {
+      outbox?.report(matchId, roster, winnerId, rounds);
+      if (roster?.length) recordProfile(store => store.record(matchId, roster, winnerId, rounds, details));
+    },
+    close() { clearInterval(cleanup); outbox?.close(); closed = true; profiles?.close(); }
   };
 }

@@ -534,9 +534,14 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Enter') { event.preventDefault(); $('#move-results button')?.click(); }
 });
 $('#rules-button').addEventListener('click', () => showRules());
-$('#user-button').addEventListener('click', () => show(token === accountSession
-  ? `<h2>${esc(data.self.name)}</h2><p class="fine">已登录玄天账号，已完成的联机对局会记录到账号中心。</p><button class="secondary-button" data-act="logout">${data.room ? '离开房间并' : ''}退出大臂登录</button>`
-  : `<h2>${esc(data.self.name)}</h2><p class="fine">刷新保留同一标签页身份，新标签页可以作为另一个玩家。</p><button class="secondary-button" data-act="logout">${data.room ? '离开房间并' : ''}更换临时昵称</button>`));
+$('#user-button').addEventListener('click', () => {
+  if (token === accountSession) {
+    if (data.room) window.open('/profile?from=game', '_blank', 'noopener');
+    else location.assign('/profile');
+    return;
+  }
+  show(`<h2>${esc(data.self.name)}</h2><p class="fine">刷新保留同一标签页身份，新标签页可以作为另一个玩家。</p><button class="secondary-button" data-act="logout">${data.room ? '离开房间并' : ''}更换临时昵称</button>`);
+});
 $('#close-modal').addEventListener('click', () => modal.close());
 window.addEventListener('resize', positionSeats); setInterval(countdown, 250);
 render(); connected(true);

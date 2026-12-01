@@ -6,12 +6,51 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
+import { createProfileStore } from './profile-store.mjs';
 
 const proof = result => result.headers.getSetCookie()[0].split(';')[0];
 const ok = body => Response.json(body);
 const forbidden = () => new Response(null, { status: 401 });
 
 export function accountTests(game, createServer) {
+  if (game === 'zaizai') test('zaizai groups small games by visit and separates accounts and Beijing login days', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'game-profile-'));
+    let store;
+    try {
+      store = createProfileStore(dir, game);
+      const session = { name: 'A', account: { id: 'a' } };
+      const other = { name: 'B', account: { id: 'b' } };
+      const room = { id: 'ROOM01', name: 'Room' };
+      const midnight = Date.parse('2026-12-01T16:00:00Z');
+      store.markLogin(session, midnight - 1000);
+      store.markLogin({ ...session, account: { id: 'a' } }, midnight - 1);
+      store.markLogin(session, midnight);
+      assert.equal(store.overview(session).loginDays, 2);
+      store.enter(session, room, midnight);
+      const first = session.profileVisitId;
+      const roster = [{ id: 'p1', userId: 'a', visitId: first }];
+      const result = { roomName: room.name, gameNumber: 1, endedAt: midnight + 100, participants: [{ name: 'A', hp: 1 }] };
+      store.record('match1', roster, 'p1', 3, result);
+      store.record('match1', roster, 'p1', 3, result);
+      store.record('match2', roster, 'p2', 4, { ...result, gameNumber: 2, endedAt: midnight + 200 });
+      store.exit(session, midnight + 300);
+      store.enter(session, room, midnight + 400);
+      const second = session.profileVisitId;
+      assert.notEqual(first, second);
+      assert.equal(store.visit(other.account.id, first, 0), null);
+      store.close();
+      store = null;
+      store = createProfileStore(dir, game);
+      const summary = store.overview(session);
+      assert.deepEqual(summary.visits.map(v => [v.id, v.games, v.wins, v.exitedAt, v.interrupted]), [
+        [second, 0, 0, null, 1], [first, 2, 1, midnight + 300, 0]
+      ]);
+      const { matches } = store.visit('a', first, 0);
+      assert.deepEqual(matches.map(m => [m.gameNumber, m.outcome]), [[2, 'loss'], [1, 'win']]);
+      assert.deepEqual(matches[0].participants, [{ name: 'A', hp: 1 }]);
+    } finally { store?.close(); await rm(dir, { recursive: true, force: true }); }
+  });
+
   test(game + ' verifies browser-bound PKCE, refreshes once and reports only registered match participants', async t => {
     const outbox = await mkdtemp(path.join(tmpdir(), 'game-account-'));
     const authOrigin = 'https://identity.example.test';
@@ -111,6 +150,14 @@ export function accountTests(game, createServer) {
     assert.equal((await request(callback, { headers: browser })).headers.get('location'), '/?account=failed');
     assert.equal(exchanges, 1);
     const member = { Cookie: proof(loggedIn) };
+    const profile = async () => {
+      const response = await request('/auth/profile', { headers: member });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      return response.json();
+    };
+    assert.equal((await request('/auth/profile?userId=' + user.id)).status, 401);
+    assert.equal((await request('/auth/login?next=profile', { headers: member })).headers.get('location'), '/profile');
     expired = true;
     const identities = await Promise.all(Array.from({ length: 4 }, () => post('/api/session', { account: true }, member).then(r => r.json())));
     assert.equal(refreshes, 1);
@@ -124,6 +171,7 @@ export function accountTests(game, createServer) {
     const visitor = await (await post('/api/session', { name: 'Guest', userId: 'forged' }, member)).json();
     assert.ok(visitor.token);
     assert.equal(visitor.account, undefined);
+    assert.equal((await profile()).loginDays, 1);
     const guest = { Authorization: 'Bearer ' + visitor.token, ...member };
     assert.equal((await post('/api/rooms/create', { name: 'test', capacity: 2 }, member)).status, 200);
     const state = identity => request('/api/state' + (game === 'zaizai' ? '?poll=1' : ''), { headers: identity }).then(r => r.json());
@@ -137,6 +185,22 @@ export function accountTests(game, createServer) {
     await waitFor(() => attempts.length > 0);
     assert.deepEqual(attempts[0].players, [{ userId: user.id, outcome: 'win', ratingDelta: 0, details: { rounds: 1 } }]);
     assert.match(attempts[0].matchId, /^[\w-]{36}$/);
+    const overview = await profile();
+    assert.equal(overview.game, game);
+    assert.equal(overview.loginDays, 1);
+    assert.equal(overview.ladder, null);
+    assert.deepEqual(overview.modes.map(m => [m.id, m.games, m.wins]), [['room', 1, 1], ['matching', 0, 0]]);
+    if (game === 'zaizai') {
+      const visit = overview.visits[0];
+      assert.equal(visit.roomId, roomId);
+      assert.equal(visit.exitedAt, null);
+      assert.equal(visit.games, 1);
+      const details = '/auth/profile/visit?id=' + visit.id;
+      assert.equal((await request(details)).status, 401);
+      assert.equal((await (await request(details, { headers: member })).json()).matches[0].outcome, 'win');
+      await post('/api/rooms/leave', {}, member);
+      assert.ok((await profile()).visits[0].exitedAt >= visit.enteredAt);
+    } else assert.equal(overview.matches[0].outcome, 'win');
     assert.equal((await post('/api/game/' + game + '/matches', { players: [{ outcome: 'win' }] }, member)).status, 404);
 
     const logout = await post('/auth/logout', {}, { ...member, Origin: gameOrigin });
@@ -151,7 +215,7 @@ export function accountTests(game, createServer) {
     const count = attempts.length;
     online = true;
     restarted = await start();
-    await waitFor(async () => attempts.length > count && (await readdir(outbox)).length === 0);
+    await waitFor(async () => attempts.length > count && !(await readdir(outbox)).includes(attempts[0].matchId + '.json'));
     for (const payload of attempts) assert.deepEqual(payload, attempts[0]);
 
     // Global revocation is detected before using the account for a new room.
@@ -161,6 +225,9 @@ export function accountTests(game, createServer) {
     expired = false;
     const signIn2 = await fetch(base + '/auth/callback?' + new URLSearchParams({ state: authorize.searchParams.get('state'), code: 'single-use-code' }),
       { redirect: 'manual', headers: { Cookie: proof(login2) } });
+    const persisted = await (await fetch(base + '/auth/profile', { headers: { Cookie: proof(signIn2) } })).json();
+    assert.equal(persisted.loginDays, 1);
+    assert.equal(persisted.modes[0].games, 1);
     rejectRefresh = true;
     const denied = await fetch(base + '/api/rooms/create', { method: 'POST', headers: { Cookie: proof(signIn2), 'Content-Type': 'application/json' }, body: '{}' });
     assert.equal(denied.status, 401);

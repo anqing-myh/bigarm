@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createGameAccount, rosterFor, duplicateAccountSeat } from '../../game-account/index.mjs';
+import { createGameAccount, rosterFor, duplicateAccountSeat, serveProfilePage } from '../../game-account/index.mjs';
 import { MOVES, EQUIPMENT, RESOURCE_NAMES, RULE_VERSION, createPlayer, createMatch, validateAction, beginRound, resumeRound, ongoingTargetsRemain } from '../rules/engine.js';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
@@ -86,7 +86,10 @@ export function createServer(options = {}) {
     if (room.lastMatch?.gameNumber === room.gameNumber) return;
     room.lastMatch = { gameNumber: room.gameNumber, winnerId, winnerName: room.members.find(m => m.id === winnerId)?.name || null };
     for (const m of room.members) { scoreMember(room, m); room.scores[m.id].games++; if (m.id === winnerId) room.scores[m.id].wins++; }
-    accounts.report(room.matchId, room.roster, winnerId, room.result.round);
+    accounts.report(room.matchId, room.roster, winnerId, room.result.round, {
+      roomName: room.name, gameNumber: room.gameNumber, winnerName: room.lastMatch.winnerName,
+      participants: room.members.map(({ id, name }) => ({ name, hp: room.match.players.find(p => p.id === id)?.hp ?? 0 }))
+    });
   }
   function nextRound(room) {
     room.phase = 'selecting'; room.actions = {}; room.job = null; room.result = null;
@@ -263,6 +266,7 @@ export function createServer(options = {}) {
         broadcast(); return json(res, 200, { ok: true });
       }
       if (!['GET', 'HEAD'].includes(req.method)) return json(res, 405, { error: '不支持的方法。' });
+      if (await serveProfilePage(req, res, url.pathname)) return;
       if (['/rules/engine.js', '/rules/catalog.js'].includes(url.pathname)) {
         const data = await readFile(new URL(`../rules/${path.basename(url.pathname)}`, import.meta.url));
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });
