@@ -210,3 +210,7 @@ dialog .battle-log .log-content{max-height:min(52dvh,480px)}
   .game-room .emote-right{transform:translate(28px,-50%)}
   .game-room .emote-left{transform:translate(calc(-100% - 28px),-50%)}
 }
+#achievement-toast{--achievement-accent:#9cc8ff;--achievement-bg:#17263b;position:fixed;z-index:60;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);padding:10px 15px;border:1px solid var(--achievement-accent);border-radius:10px;background:var(--achievement-bg);color:var(--achievement-accent);font-size:14px;text-align:center;overflow-wrap:anywhere;box-shadow:0 6px 20px #0006;pointer-events:none}
+#achievement-toast[data-stars="4"]{--achievement-accent:#d2b6ff;--achievement-bg:#2b2040}
+#achievement-toast[data-stars="5"]{--achievement-accent:#ffd47c;--achievement-bg:#342818}
+#achievement-toast[hidden]{display:none}

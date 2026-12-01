@@ -25,6 +25,19 @@ let events;
 let timeOffset = 0;
 let lastRound = '';
 let toastTimer;
+const achievementQueue = [];
+let achievementPlayer;
+let seenAchievements = new Set();
+let achievementTimer;
+function showNextAchievement() {
+  const box = $('#achievement-toast');
+  const next = achievementQueue.shift();
+  if (!next) { box.hidden = true; achievementTimer = null; return; }
+  box.dataset.stars = String(next.stars);
+  box.textContent = '成就解锁 · ' + next.title;
+  box.hidden = false;
+  achievementTimer = setTimeout(showNextAchievement, 3200);
+}
 let emoteExpiryTimer;
 let announcementExpiryTimer;
 let emoteReadyAt = 0;
@@ -92,6 +105,25 @@ function sound(type='tick') {
   }catch{}
 }
 function acceptState(next) {
+  if (achievementPlayer !== next.self.id) {
+    achievementPlayer = next.self.id;
+    achievementQueue.length = 0;
+    clearTimeout(achievementTimer);
+    achievementTimer = null;
+    $('#achievement-toast').hidden = true;
+    seenAchievements = new Set(JSON.parse(sessionStorage.getItem('zaizai-achievements:' + achievementPlayer) || '[]'));
+  }
+  let newAchievement = false;
+  for (const item of next.achievements || []) {
+    if (seenAchievements.has(item.id)) continue;
+    seenAchievements.add(item.id);
+    achievementQueue.push(item);
+    newAchievement = true;
+  }
+  if (newAchievement) {
+    sessionStorage.setItem('zaizai-achievements:' + achievementPlayer, JSON.stringify([...seenAchievements]));
+    if (!achievementTimer) showNextAchievement();
+  }
   const key=next.room?`${next.room.id}:${next.room.round}:${next.room.phase}`:'';
   const previous=state.room;
   if(key!==lastRound) {
@@ -155,7 +187,7 @@ async function login(name, account = false) {
   events?.close();
   acceptState(await api(usePolling?'/state?poll=1':'/state'));
   if (usePolling) {
-    pollingStateKey=JSON.stringify({self:state.self,room:state.room,rooms:state.rooms});
+    pollingStateKey=JSON.stringify({self:state.self,room:state.room,rooms:state.rooms,achievements:state.achievements});
     let closed=false, timer;
     const controller=new AbortController();
     events={close(){closed=true;clearTimeout(timer);controller.abort();}};
@@ -167,7 +199,7 @@ async function login(name, account = false) {
         const next=await response.json();
         if(!closed){
           timeOffset=next.serverTime-Date.now();
-          const key=JSON.stringify({self:next.self,room:next.room,rooms:next.rooms});
+          const key=JSON.stringify({self:next.self,room:next.room,rooms:next.rooms,achievements:next.achievements});
           if(key!==pollingStateKey){pollingStateKey=key;acceptState(next);}
           setConnection(true);
         }

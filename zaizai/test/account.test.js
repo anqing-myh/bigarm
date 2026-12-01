@@ -74,17 +74,21 @@ test('account adapter rejects legacy or malformed responses and bounds the sorte
 test('ZAIZAI room ladder: cross-session seats, guest winner, profile agreement and unavailable snapshots', async t => {
   const outbox = await mkdtemp(path.join(tmpdir(), 'zaizai-elo-'));
   const origin = 'https://identity.example.test';
-  const ratings = { a: 1200, b: 1200 };
+  const aUser = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const bUser = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const summaryToken = 'test-only-account-summary-token-1234567';
+  const ratings = { [aUser]: 1200, [bUser]: 1200 };
   const matches = [];
   let ladderOnline = false, leaderboardReads = 0;
   const server = createServer({ account: {
     env: { XUANTIAN_AUTH_ORIGIN: origin, XUANTIAN_CLIENT_ID: 'zaizai', XUANTIAN_CLIENT_SECRET: 'test',
-      XUANTIAN_REDIRECT_URI: 'https://zaizai.example.test/auth/callback', XUANTIAN_MATCH_OUTBOX: outbox },
+      XUANTIAN_REDIRECT_URI: 'https://zaizai.example.test/auth/callback', XUANTIAN_MATCH_OUTBOX: outbox,
+      ZAIZAI_ACCOUNT_SUMMARY_TOKEN: summaryToken },
     retryMs: 20, log() {},
     async fetcher(url, req) {
       if (url.pathname === '/api/sso/user') {
-        const id = req.headers.Authorization.split(' ')[1];
-        return Response.json({ user: { id, username: id.toUpperCase() }, client_id: 'zaizai' });
+        const code = req.headers.Authorization.split(' ')[1];
+        return Response.json({ user: { id: code === 'a' ? aUser : bUser, username: code.toUpperCase() }, client_id: 'zaizai' });
       }
       assert.equal(req.headers.Authorization, 'Basic ' + Buffer.from('zaizai:test').toString('base64'));
       if (url.pathname === '/api/sso/token') {
@@ -104,9 +108,7 @@ test('ZAIZAI room ladder: cross-session seats, guest winner, profile agreement a
         if (!ladderOnline) return new Response(null, { status: 503 });
         return Response.json({ initialRating: 1200, season: 'alltime',
           players: Object.entries(ratings).map(([userId, rating]) => {
-            const results = matches.flatMap(match => match.players.filter(player => player.userId === userId));
-            return { userId, username: userId.toUpperCase(), rating, games: results.length,
-              wins: results.filter(player => player.outcome === 'win').length };
+            return { userId, username: userId[0].toUpperCase(), rating, games: 99, wins: 9 };
           }) });
       }
       assert.equal(url.pathname, '/api/game/zaizai/matches');
@@ -175,20 +177,33 @@ test('ZAIZAI room ladder: cross-session seats, guest winner, profile agreement a
     assert.equal((await command(a, 'leave')).status, 200);
   }
   await play();
+  const firstGuestUnlocks = (await state(guest)).achievements;
+  assert.deepEqual(firstGuestUnlocks.map(item => item.id).sort(),
+    ['first-move', 'kills-1', 'move-charge', 'move-gun', 'wins-1']);
+  assert.ok(!(await state(b)).achievements.some(item => item.id === 'kills-1' || item.id === 'wins-1'));
+  assert.equal((await req('/auth/profile', guest)).status, 401);
   await waitFor(() => matches.length === 1);
-  assert.deepEqual(Object.fromEntries(matches[0].players.map(p => [p.userId, p.ratingDelta])), { a: 0, b: 0 });
+  assert.deepEqual(Object.fromEntries(matches[0].players.map(p => [p.userId, p.ratingDelta])), { [aUser]: 0, [bUser]: 0 });
   ladderOnline = true;
   assert.equal((await command(a2, 'join', { roomId })).status, 200);
   assert.equal((await command(a2, 'leave')).status, 200);
   assert.equal((await command(a, 'join', { roomId })).status, 200);
   await state(a);
   await play();
+  const firstGuestTimes = new Map(firstGuestUnlocks.map(item => [item.id, item.at]));
+  assert.ok((await state(guest)).achievements.every(item => firstGuestTimes.get(item.id) === item.at),
+    'repeat play must not emit fresh unlocks for this guest');
   await waitFor(() => matches.length === 2);
   assert.deepEqual(Object.fromEntries(matches[1].players.map(p => [p.userId, [p.outcome, p.ratingDelta]])),
-    { a: ['loss', 20], b: ['loss', -12] });
+    { [aUser]: ['loss', 20], [bUser]: ['loss', -12] });
   const summary = await profile(a);
   assert.equal(summary.ladder, 1220);
   assert.equal(summary.visits[0].ratingDelta, 20);
+  assert.deepEqual(summary.achievements.map(a => a.id).sort(), ['first-move', 'move-charge']);
+  const summaryRoute = '/auth/account-summary?userId=' + aUser;
+  assert.equal((await req(summaryRoute, a)).status, 401);
+  assert.deepEqual(await (await req(summaryRoute, { Authorization: 'Bearer ' + summaryToken })).json(),
+    { games: 2, wins: 0, achievementCount: 2 });
   const detail = await (await req('/auth/profile/visit?id=' + summary.visits[0].id, a)).json();
   assert.deepEqual(detail.matches.map(m => m.ratingDelta), [20]);
   assert.equal((await profile(b)).visits[0].ratingDelta, -12);

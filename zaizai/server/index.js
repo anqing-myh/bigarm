@@ -5,6 +5,7 @@ import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createGameAccount, rosterFor, accountAlreadyInRoom, serveProfilePage } from '../../game-account/index.mjs';
 import { calculateMultiplayerElo, placementsByElimination } from '../../game-account/elo.mjs';
+import { achievementView } from '../../game-account/zaizai-achievements.mjs';
 import { MOVES, REFLECTABLE, RESOURCE_NAMES, validateAction, payCosts, resolveRound, applyAvalanche, automaticAction, automaticInterrupt, screenAnnouncements } from './game.js';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
@@ -56,7 +57,28 @@ function send(session, event, data) {
 }
 function sendState(session) {
   const room = rooms.get(session.roomId);
-  send(session, 'state', { self: { id: session.id, name: session.name }, room: room ? roomView(room, session) : null, rooms: lobbyView(), serverTime: now() });
+  send(session, 'state', snapshot(session, room));
+}
+function snapshot(session, room) {
+  const serverTime = now();
+  return { self: { id: session.id, name: session.name }, room: room ? roomView(room, session) : null,
+    rooms: lobbyView(), serverTime, achievements: (session.achievements || []).filter(item => item.at + 15_000 > serverTime) };
+}
+function notifyAchievement(playerId, item, session = [...sessions.values()].find(s => s.id === playerId)) {
+  if (!item) return;
+  if (!session || session.account?.revoked) return;
+  const at = now();
+  session.achievements = [...(session.achievements || []).filter(item => item.at + 15_000 > at), { ...item, at }].slice(-24);
+}
+function unlockGuestAchievements(session, ids) {
+  const completed = session.guestAchievements ??= new Set();
+  for (const id of ids) {
+    if (completed.has(id)) continue;
+    const item = achievementView(id);
+    if (!item) continue;
+    completed.add(id);
+    notifyAchievement(session.id, item, session);
+  }
 }
 function broadcast() { for (const s of sessions.values()) if (s.streams.size) sendState(s); }
 // Quick tunnels buffer SSE; polling clients renew their presence with each state request.
@@ -113,10 +135,19 @@ function lockMatch(room, result) {
     outcome: room.lastMatch.winnerId === null ? 'draw' : player.id === room.lastMatch.winnerId ? 'win' : 'loss',
     ratingDelta: deltas[player.id] || 0
   }));
-  entry?.accounts.report(entry.matchId, results, room.round, {
+  const unlocked = entry?.accounts.report(entry.matchId, results, room.round, {
     roomName: room.name, gameNumber: room.gameNumber, winnerName: room.lastMatch.winnerName, endedAt: room.lastMatch.endedAt,
     participants: room.lastMatch.players.map(({ name, hp }) => ({ name, hp }))
   });
+  for (const { playerId, id } of unlocked || []) notifyAchievement(playerId, achievementView(id));
+  for (const session of room.guests.values()) {
+    const wins = session.id === room.lastMatch.winnerId
+      ? (session.guestWins = (session.guestWins || 0) + 1) : 0;
+    unlockGuestAchievements(session, [
+      ...[1, 10, 100].filter(n => wins >= n).map(n => 'wins-' + n),
+      ...(room.matchPlayers === 8 ? ['eight-players'] : [])
+    ]);
+  }
   entry?.reservation?.release();
   if (entry) entry.reservation = null;
   return room.lastMatch;
@@ -140,6 +171,28 @@ function settle(room) {
   const priorHealth = new Map(room.players.map(player => [player.id, player.hp]));
   const result = resolveRound(room.players, room.actions, room.interrupts);
   room.players = result.players;
+  const entry = accountsByRoom.get(room);
+  const killsByPlayer = new Map();
+  for (const { killer } of result.kills) killsByPlayer.set(killer, (killsByPlayer.get(killer) || 0) + 1);
+  for (const { id } of room.players) {
+    const action = room.actions[id];
+    if (!(priorHealth.get(id) > 0)) continue;
+    const move = action && !action.automatic ? action.move : null;
+    const kills = killsByPlayer.get(id) || 0;
+    if (!move && !kills) continue;
+    const guest = room.guests.get(id);
+    if (guest) {
+      const total = kills ? (guest.guestKills = (guest.guestKills || 0) + kills) : 0;
+      unlockGuestAchievements(guest, [
+        ...(move ? ['first-move', 'move-' + move] : []),
+        ...[1, 10, 100].filter(n => total >= n).map(n => 'kills-' + n)
+      ]);
+    } else {
+      const player = entry?.roster?.find(p => p.id === id);
+      if (!player) continue;
+      for (const item of entry.accounts.achievementRound(player, entry.matchId, room.round, move, kills)) notifyAchievement(id, item);
+    }
+  }
   for (const player of room.players) {
     if (priorHealth.get(player.id) > 0 && player.hp <= 0) room.eliminationRounds[player.id] = room.round;
   }
@@ -222,6 +275,9 @@ function startGame(room, members, roster, reservation) {
   room.lastKillRound = {};
   room.announcements = [];
   room.matchPlayers = members.length;
+  const ids = new Set(members.map(p => p.id));
+  room.guests = new Map([...sessions.values()].filter(s => !s.account && s.roomId === room.id && ids.has(s.id))
+    .map(s => [s.id, s]));
   room.gameNumber++;
   const entry = accountsByRoom.get(room);
   if (entry) accountsByRoom.set(room, { accounts: entry.accounts, matchId: randomUUID(), roster, reservation });
@@ -350,7 +406,7 @@ export function createServer(options = {}) {
         if (req.method === 'GET' && url.pathname === '/api/state') {
           if (url.searchParams.get('poll') === '1') renewPollingPresence(session);
           const room = rooms.get(session.roomId);
-          return json(res, 200, { self: { id: session.id, name: session.name }, room: room ? roomView(room, session) : null, rooms: lobbyView(), serverTime: now() });
+          return json(res, 200, snapshot(session, room));
         }
         if (req.method !== 'POST') return json(res, 404, { error: '接口不存在。' });
         if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}` && req.headers.origin !== `https://${req.headers.host}`) return json(res, 403, { error: '不允许跨站操作。' });

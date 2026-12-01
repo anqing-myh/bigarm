@@ -7,8 +7,8 @@
   <title>@@NAME@@ · 个人主页</title>
   <link rel="icon" href="@@ICON@@">
   <link rel="stylesheet" href="/styles.css?v=profile-2">
-  <link rel="stylesheet" href="/profile.css?v=3">
-  <script src="/profile.js?v=3" defer></script>
+  <link rel="stylesheet" href="/profile.css?v=4">
+  <script src="/profile.js?v=4" defer></script>
 </head>
 <body class="profile-page">
   <svg class="profile-symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -55,9 +55,10 @@
         <dl id="mode-summary" class="mode-summary"></dl>
         <div id="records"></div>
       </section>
-      <section class="panel achievements">
+      <section class="panel achievements" id="achievements">
         <div class="heading-copy"><svg class="profile-icon tile-icon" aria-hidden="true"><use href="#i-medal"/></svg><h2>成就</h2></div>
-        <span class="profile-chip">待开放</span>
+        <span class="profile-chip" id="achievement-count">待开放</span>
+        <ul class="records achievement-list" id="achievement-list" hidden></ul>
       </section>
       <div class="profile-footer"><button id="logout" class="secondary-button" type="button">退出@@NAME@@登录</button></div>
     </section>

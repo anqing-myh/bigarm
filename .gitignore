@@ -23,6 +23,8 @@ node_modules/
 !.env.sample
 
 # Logs and generated test artifacts
+*.sqlite
+*.sqlite-*
 *.log
 coverage/
 test-results/

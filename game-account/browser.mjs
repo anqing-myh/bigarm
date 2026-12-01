@@ -74,7 +74,7 @@ try {
               games: i === 1 ? 0 : i === 2 ? null : 12, wins: i === 1 ? 0 : i === 2 ? null : 4 })) } }));
         await page.getByRole('link', { name: '天梯排行榜' }).click();
         await page.waitForURL('**/leaderboard');
-        assert.equal(favicon, '/favicon.svg');
+        assert.equal(favicon, '/favicon.svg?v=2');
         assert.equal(await page.locator('link[rel=icon]').getAttribute('href'), favicon);
         const iconResponse = await context.request.get(new URL(favicon, base).href);
         assert.equal(iconResponse.status(), 200);

@@ -28,6 +28,14 @@ export function createProfileStore(directory, gameId) {
     );
     CREATE INDEX IF NOT EXISTS results_by_user ON match_results (user_id, mode, ended_at DESC);
     CREATE INDEX IF NOT EXISTS results_by_visit ON match_results (visit_id, ended_at DESC);
+    CREATE TABLE IF NOT EXISTS achievements (
+      user_id TEXT NOT NULL, achievement_id TEXT NOT NULL, unlocked_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, achievement_id)
+    );
+    CREATE TABLE IF NOT EXISTS achievement_rounds (
+      user_id TEXT NOT NULL, match_id TEXT NOT NULL, round INTEGER NOT NULL,
+      kills INTEGER NOT NULL, PRIMARY KEY (user_id, match_id, round)
+    );
     UPDATE room_visits SET interrupted = 1 WHERE exited_at IS NULL AND interrupted = 0;
   `);
   const resultColumns = new Set(db.prepare('PRAGMA table_info(match_results)').all().map(column => column.name));
@@ -39,6 +47,13 @@ export function createProfileStore(directory, gameId) {
   const insertResult = db.prepare(`INSERT OR IGNORE INTO match_results (user_id,match_id,mode,visit_id,room_name,game_number,rounds,outcome,winner_name,ended_at,participants,rating_delta) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
   const totals = db.prepare(`SELECT mode, COUNT(*) AS games, SUM(outcome = 'win') AS wins,
     SUM(outcome = 'loss') AS losses, SUM(outcome = 'draw') AS draws FROM match_results WHERE user_id = ? GROUP BY mode`);
+  const roomTotals = db.prepare(`SELECT COUNT(*) AS games, COALESCE(SUM(outcome = 'win'),0) AS wins
+    FROM match_results WHERE user_id = ? AND mode = 'room'`);
+  const earn = db.prepare('INSERT OR IGNORE INTO achievements VALUES (?, ?, ?)');
+  const earned = db.prepare('SELECT achievement_id AS id, unlocked_at AS unlockedAt FROM achievements WHERE user_id = ? ORDER BY unlocked_at, rowid');
+  const insertRound = db.prepare('INSERT OR IGNORE INTO achievement_rounds VALUES (?, ?, ?, ?)');
+  const killCount = db.prepare('SELECT COALESCE(SUM(kills),0) AS count FROM achievement_rounds WHERE user_id = ?');
+  const unlock = (userId, ids, at) => ids.filter(id => earn.run(userId, id, at).changes);
   const fields = `match_id AS id, room_name AS roomName, game_number AS gameNumber, rounds, outcome,
     winner_name AS winnerName, ended_at AS endedAt, participants, rating_delta AS ratingDelta`;
   const readMatch = row => ({ ...row, participants: JSON.parse(row.participants) });
@@ -53,6 +68,23 @@ export function createProfileStore(directory, gameId) {
     ORDER BY ended_at DESC, rowid DESC LIMIT 31 OFFSET ?`);
 
   return {
+    roomStats(userId) { return roomTotals.get(userId); },
+    earned(userId) { return earned.all(userId); },
+    recordAchievementRound(userId, matchId, round, move, kills, at = Date.now()) {
+      db.exec('BEGIN');
+      try {
+        let unlocked = [];
+        if (insertRound.run(userId, matchId, round, kills).changes) {
+          const count = kills ? killCount.get(userId).count : 0;
+          unlocked = unlock(userId, [
+            ...(move ? ['first-move', 'move-' + move] : []),
+            ...[1, 10, 100].filter(n => count >= n).map(n => 'kills-' + n)
+          ], at);
+        }
+        db.exec('COMMIT');
+        return unlocked;
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
+    },
     markLogin(session, at = Date.now()) {
       const day = shanghaiDay.format(at);
       if (session.account.profileDay === day) return;
@@ -74,10 +106,19 @@ export function createProfileStore(directory, gameId) {
       const finalPlayers = JSON.stringify(participants);
       db.exec('BEGIN');
       try {
+        const unlocked = [];
         for (const p of results) {
-          insertResult.run(p.userId, matchId, 'room', p.visitId ?? null, roomName, gameNumber, rounds, p.outcome, winnerName ?? null, endedAt, finalPlayers, p.ratingDelta ?? 0);
+          const { changes } = insertResult.run(p.userId, matchId, 'room', p.visitId ?? null, roomName, gameNumber, rounds, p.outcome, winnerName ?? null, endedAt, finalPlayers, p.ratingDelta ?? 0);
+          if (gameId === 'zaizai' && changes) {
+            const ids = [
+              ...[1, 10, 100].filter(n => p.outcome === 'win' && roomTotals.get(p.userId).wins >= n).map(n => 'wins-' + n),
+              ...(participants.length === 8 ? ['eight-players'] : [])
+            ];
+            for (const id of unlock(p.userId, ids, endedAt)) unlocked.push({ playerId: p.id, id });
+          }
         }
         db.exec('COMMIT');
+        return unlocked;
       } catch (error) { db.exec('ROLLBACK'); throw error; }
     },
     overview(session) {

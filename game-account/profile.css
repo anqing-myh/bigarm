@@ -62,6 +62,12 @@
 .visit-details button,.visit-feedback{margin-top:8px}
 .record-empty{padding:24px 12px;text-align:center;border:1px dashed var(--edge);border-radius:9px;color:var(--muted);background:radial-gradient(ellipse at center,#c4f5820b,transparent)}
 .profile-footer{display:flex;justify-content:flex-end;margin-top:18px}
+.achievements{flex-wrap:wrap}
+.achievement-list{width:100%;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
+.earned-achievement{padding:9px 12px}
+.achievement-stars{display:block;color:#9cc8ff}
+.stars-4 .achievement-stars{color:#d2b6ff}
+.stars-5 .achievement-stars{color:#ffd47c}
 .profile-page :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .visit-record summary:hover{background:#c4f5820b}
 @media(max-width:540px){

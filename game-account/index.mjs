@@ -1,15 +1,16 @@
-import { randomBytes, createHash, randomUUID } from 'node:crypto';
+import { randomBytes, createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, writeFileSync, renameSync } from 'node:fs';
 import { readdir, readFile, unlink, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { createProfileStore } from './profile-store.mjs';
 import { readPlayerRating, readLeaderboard } from './zaizai-ladder.mjs';
+import { achievementView } from './zaizai-achievements.mjs';
 
 const random = () => randomBytes(32).toString('base64url');
 const FIVE_MINUTES = 300_000;
 const DAY = 86_400_000;
 const authText = /^[\w-]{43}$/;
-const accountPaths = new Set(['/auth/login', '/auth/register', '/auth/callback', '/auth/session', '/auth/logout', '/auth/profile', '/auth/profile/visit', '/auth/leaderboard']);
+const accountPaths = new Set(['/auth/login', '/auth/register', '/auth/callback', '/auth/session', '/auth/logout', '/auth/profile', '/auth/profile/visit', '/auth/leaderboard', '/auth/account-summary']);
 const profileFiles = new Map([
   ['/profile', ['profile.html', 'text/html']], ['/profile.css', ['profile.css', 'text/css']],
   ['/profile.js', ['profile.js', 'text/javascript']]
@@ -21,7 +22,7 @@ export async function serveProfilePage(req, res, pathname, gameId, publicDir) {
   let content = await readFile(new URL('./' + file[0], import.meta.url));
   if (pathname === '/profile') {
     const home = await readFile(path.join(publicDir, 'index.html'), 'utf8');
-    const icon = home.match(/<link rel="icon" href="([^"]+)">/)?.[1] || '';
+    const icon = home.match(/<link rel="icon"[^>]*\bhref="([^"]+)"[^>]*>/)?.[1] || '';
     const bigarm = gameId === 'bigarm';
     content = content.toString('utf8').replace(/@@(GAME|NAME|WORDMARK|ICON)@@/g, (_, key) => ({
       GAME: gameId, NAME: bigarm ? '大臂' : '仔仔', WORDMARK: bigarm ? 'BIGARM ARENA' : 'ZAIZAI ARENA', ICON: icon
@@ -161,13 +162,16 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
   });
   const outbox = enabled ? createOutbox(outboxDir, request, id, log, retryMs) : null;
   const profiles = enabled ? createProfileStore(outboxDir, gameId) : null;
+  const summaryToken = env.ZAIZAI_ACCOUNT_SUMMARY_TOKEN;
+  const summaryDigest = gameId === 'zaizai' && summaryToken?.length >= 32
+    ? createHash('sha256').update('Bearer ' + summaryToken).digest() : null;
   let closed = false;
   let leaderboardCache = null;
   let leaderboardRequest = null;
   const ratingLocks = new Set();
   function recordProfile(action) {
     if (!profiles || closed) return;
-    try { action(profiles); } catch { log('无法保存个人主页记录。'); }
+    try { return action(profiles); } catch { log('无法保存个人主页记录。'); }
   }
   const go = (res, url) => { res.writeHead(303, { Location: url }); res.end(); };
   const reference = room => /^[a-z0-9]{6}$/i.test(room || '') ? room.toUpperCase() : '';
@@ -257,7 +261,7 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
     leaderboardRequest ??= (async () => {
       const response = await request('/api/game/' + id + '/leaderboard?season=alltime');
       if (!response.ok) throw new Error('leaderboard unavailable');
-      const data = readLeaderboard(await response.json());
+      const data = readLeaderboard(await response.json(), { includeIdentity: true });
       leaderboardCache = { expires: Date.now() + 30_000, data };
       return data;
     })().finally(() => { leaderboardRequest = null; });
@@ -288,6 +292,19 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
         json(res, 200, { enabled, signedIn: !!getSession(req) });
         return true;
       }
+      if (url.pathname === '/auth/account-summary') {
+        if (!profiles || !summaryDigest) { json(res, 404, { error: '接口未启用。' }); return true; }
+        const received = createHash('sha256').update(req.headers.authorization || '').digest();
+        if (!timingSafeEqual(received, summaryDigest)) { json(res, 401, { error: '未授权。' }); return true; }
+        const userId = url.searchParams.get('userId');
+        if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(userId || '')) {
+          json(res, 400, { error: '无效的账号 ID。' }); return true;
+        }
+        try {
+          json(res, 200, { ...profiles.roomStats(userId), achievementCount: profiles.earned(userId).length });
+        } catch { json(res, 503, { error: '暂时无法读取战绩。' }); }
+        return true;
+      }
       if (url.pathname === '/auth/profile' || url.pathname === '/auth/profile/visit') {
         const session = getSession(req);
         if (!session) { json(res, 401, { error: '请先登录玄天账号。' }); return true; }
@@ -296,6 +313,10 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
           if (url.pathname === '/auth/profile') {
             const data = profiles.overview(session);
             if (gameId === 'zaizai') {
+              data.achievements = profiles.earned(session.account.id).flatMap(({ id, unlockedAt }) => {
+                const item = achievementView(id);
+                return item ? [{ ...item, unlockedAt }] : [];
+              });
               try { data.ladder = await rating(session.account.id); } catch { data.ladder = null; }
             }
             json(res, 200, { game: gameId, ...data });
@@ -314,7 +335,11 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
       }
       if (url.pathname === '/auth/leaderboard') {
         if (!enabled || gameId !== 'zaizai') { json(res, 404, { error: '排行榜暂不可用。' }); return true; }
-        try { json(res, 200, { players: await leaderboard() }); }
+        try {
+          const players = (await leaderboard()).map(({ userId, name, rating }) =>
+            ({ name, rating, ...profiles.roomStats(userId) }));
+          json(res, 200, { players });
+        }
         catch { json(res, 503, { error: '排行榜暂时不可用，请稍后重试。' }); }
         return true;
       }
@@ -385,6 +410,10 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
     },
     enterRoom: (session, room) => recordProfile(store => store.enter(session, room)),
     exitRoom: session => recordProfile(store => store.exit(session)),
+    achievementRound(player, matchId, round, move, kills) {
+      return (recordProfile(store => store.recordAchievementRound(player.userId, matchId, round, move, kills)) ?? [])
+        .map(achievementView).filter(Boolean);
+    },
     async reserveRatings(roster) {
       const ids = new Set(roster.map(p => p.userId));
       if (!enabled || gameId !== 'zaizai' || ids.size < 2 || [...ids].some(userId => ratingLocks.has(userId))) return null;
@@ -410,7 +439,7 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
         details = legacyDetails;
       }
       outbox?.report(matchId, results, rounds);
-      if (results?.length) recordProfile(store => store.record(matchId, results, rounds, details));
+      if (results?.length) return recordProfile(store => store.record(matchId, results, rounds, details));
     },
     close() { clearInterval(cleanup); outbox?.close(); closed = true; profiles?.close(); }
   };
