@@ -27,8 +27,9 @@ async function page(width = 1360) {
 }
 async function info(p) { return p.evaluate(async () => (await fetch('/api/state', { headers: { Authorization: `Bearer ${sessionStorage.getItem('bigarm-token')}` } })).json()); }
 async function waitInfo(p, predicate) {
-  for (let i = 0; i < 200; i++) { const s = await info(p); if (predicate(s)) return s; await p.waitForTimeout(50); }
-  assert.fail('browser did not reach room state');
+  let last;
+  for (let i = 0; i < 200; i++) { last = await info(p); if (predicate(last)) return last; await p.waitForTimeout(50); }
+  assert.fail(`browser did not reach room state: ${JSON.stringify(last?.room)}`);
 }
 async function login(p, name, url = base) { await p.goto(url); await p.getByRole('button', { name: '游客登录' }).click(); await p.locator('#nickname').fill(name); await p.locator('#login button').click(); await p.locator('.room-toolbar,.lobby').first().waitFor(); }
 async function move(p, id) {
@@ -399,6 +400,34 @@ try {
   assert.equal(source.hp, 8); assert.equal(source.maxHp, 8); assert.equal(skyResult.room.history[0].round, skyRound);
   assert.equal(skyResult.room.history[0].damage[0].finalAmount, 0);
   assert.equal(skyResult.room.history[0].lifeLoss[0].amount, 3);
+  const queued = await page(390), partner = await page();
+  await queued.setViewportSize({ width: 390, height: 844 });
+  await login(queued, '预走玩家', v2Base); await login(partner, '预走对手', v2Base);
+  await queued.locator('#create [name=capacity]').selectOption('2'); await queued.locator('#create button').click();
+  await queued.locator('[data-act=ready]').waitFor();
+  const queueRoom = (await info(queued)).room.id;
+  await partner.locator('#join [name=roomId]').fill(queueRoom); await partner.locator('#join button').click();
+  await queued.locator('[data-act=ready]').click(); await partner.locator('[data-act=ready]').click();
+  await move(queued, 'basicB');
+  await queued.locator('[data-act=premove][data-id=basicF]').click();
+  await queued.locator('[data-act=premove][data-id=basicY]').click();
+  assert.deepEqual((await info(queued)).room.premoveQueue, ['basicF', 'basicY']);
+  assert.deepEqual((await info(partner)).room.premoveQueue, []);
+  await queued.reload(); await queued.locator('.premove-queue li').first().waitFor();
+  assert.equal(await queued.locator('.premove-queue li').count(), 2); await battlefieldFits(queued);
+  await queued.screenshot({ path: 'test-results/premove-mobile.png', fullPage: true });
+  await queued.setViewportSize({ width: 1360, height: 950 }); await battlefieldFits(queued);
+  await queued.screenshot({ path: 'test-results/premove-desktop.png', fullPage: true });
+  await move(partner, 'basicB');
+  await waitInfo(queued, s => s.room.round === 2 && s.room.phase === 'selecting');
+  await queued.waitForFunction(() => document.querySelectorAll('.premove-queue li').length === 1);
+  assert.equal((await info(queued)).room.ownAction.move, 'basicF');
+  await queued.locator('[data-act=premove-clear]').click();
+  await move(partner, 'basicB');
+  await waitInfo(queued, s => s.room.round === 3 && s.room.phase === 'selecting');
+  await queued.locator('[data-act=lock]').waitFor();
+  assert.equal((await info(queued)).room.ownAction, null);
+  assert.deepEqual((await info(queued)).room.premoveQueue, []);
   assert.deepEqual(errors, []);
   console.log('PASS: room lifecycle, hidden locks, legal/pinyin search, desktop/mobile layouts, shields, blessing budgets, V2 statuses/stock/curse, V3 multisegment damage and protector lifecycle, history and scores.');
 } finally {

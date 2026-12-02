@@ -386,3 +386,11 @@
 .player-effects { margin: 12px 0; }
 .watcher-list { display: block; overflow-wrap: anywhere; max-height: 44px; overflow-y: auto; font-size: 10px; }
 .spectator-panel p { margin-bottom: 12px; }
+.queued-controls { display: grid; gap: 10px; max-height: 100%; overflow-y: auto; }
+@media (max-width: 979px) { .queued-controls { max-height: 43dvh; } }
+.premove-panel { padding: 12px; }
+.premove-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.premove-heading h2 { font-size: 15px; margin: 0; }
+.premove-buttons { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
+.premove-buttons button { padding: 6px 2px; font-size: 11px; }
+.premove-queue { display: flex; flex-wrap: wrap; gap: 6px 18px; padding-left: 22px; max-height: 64px; overflow-y: auto; margin-top: 8px; font-size: 12px; }
