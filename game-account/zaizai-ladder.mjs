@@ -22,7 +22,7 @@ export function readPlayerRating(data, userId) {
   throw new Error('无效的账号中心天梯分。');
 }
 
-export function readLeaderboard(data, { includeIdentity = false } = {}) {
+export function readLeaderboard(data) {
   requireInitialRating(data);
   if (data.season !== 'alltime' || !Array.isArray(data.players)) throw new Error('无效的排行榜。');
   const ids = new Set();
@@ -32,11 +32,6 @@ export function readLeaderboard(data, { includeIdentity = false } = {}) {
       throw new Error('无效的排行榜条目。');
     }
     ids.add(row.userId);
-    const hasStats = Object.hasOwn(row, 'games') || Object.hasOwn(row, 'wins');
-    if (hasStats && (!isRating(row.games) || !isRating(row.wins) || row.wins > row.games)) {
-      throw new Error('无效的排行榜战绩。');
-    }
-    return { ...(includeIdentity ? { userId: row.userId } : {}), name: row.username,
-      rating: row.rating, games: row.games ?? null, wins: row.wins ?? null };
+    return { userId: row.userId, name: row.username, rating: row.rating };
   }).sort((a, b) => b.rating - a.rating).slice(0, 100);
 }

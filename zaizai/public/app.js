@@ -453,6 +453,12 @@ function renderActionTable(room){
   }).join('');
   return `<div class="action-table" aria-label="本回合已公开招式">${actions}</div>`;
 }
+function seatRating(player){
+  if(!player.registered) return '<span class="seat-rating guest">游客</span>';
+  const value=Number.isInteger(player.rating)?player.rating:'—';
+  const label=player.ratingPending?'天梯分更新中（显示上次确认分数）':value==='—'?'天梯分暂不可用':'天梯分';
+  return '<span class="seat-rating'+(player.ratingPending?' pending':'')+'" title="'+label+'" aria-label="'+label+'：'+value+'">'+value+(player.ratingPending?'…':'')+'</span>';
+}
 function renderSeats(room,inGame){
   const players=[...room.players].filter(p=>inGame||!p.left).sort((a,b)=>a.seat-b.seat);
   const slots=inGame?players.length:Math.max(room.capacity,players.length);
@@ -471,7 +477,7 @@ function renderSeats(room,inGame){
     let bubble='';
     if(!inGame)bubble=`<span class="action-bubble readiness-bubble ${p.ready?'ready-bubble':'not-ready-bubble'}" data-ready="${p.ready}">${icon(p.ready?'check':'clock',11)} ${p.ready?'已准备':'未准备'}</span>`;
     else if(room.phase==='selecting'&&room.submitted.includes(p.id))bubble=`<span class="action-bubble locked">${icon('lock',11)} 已锁定</span>`;
-    return `<button class="seat ${isMe?'is-me':''} ${dead?'is-dead':''} ${canTarget?'targetable':''} ${selected?'target-selected':''} ${muted?'is-muted':''}" style="left:${x}%;top:${y}%;--player-color:${PALETTE[p.seat%8]}" data-act="target" data-id="${p.id}" data-seat="${p.seat+1}" data-can-target="${canTarget?1:0}" aria-label="${p.seat+1}号 ${esc(p.name)}${isMe?'，你':''}${dead?'，已阵亡':inGame?'，生命 '+p.hp:p.ready?'，已准备':'，未准备'}">${bubble}<span class="avatar-shell">${avatar(p.seat,dead?'dead':'normal')}${room.hostId===p.id?'<span class="host-badge" title="房主">'+icon('crown',12)+'</span>':''}${!p.connected?'<span class="disconnected-badge" title="连接中">!</span>':''}${selected&&canTarget?'<span class="target-check">'+icon('check',12)+'</span>':''}</span><span class="seat-name"><span class="seat-number">${p.seat+1}号</span> ${esc(p.name)} ${isMe?'<b>你</b>':''}</span><span class="seat-detail" data-act="toggle-status" data-id="${p.id}" title="展开 / 收起状态栏">${playerStatus(p,!!ui.statusOpen[p.id])}</span>${delta?.damage?'<span class="damage-float">−'+delta.damage+' ♥</span>':''}${delta?.healing?'<span class="heal-float">+'+delta.healing+' ♥</span>':''}</button>`;
+    return `<button class="seat ${isMe?'is-me':''} ${dead?'is-dead':''} ${canTarget?'targetable':''} ${selected?'target-selected':''} ${muted?'is-muted':''}" style="left:${x}%;top:${y}%;--player-color:${PALETTE[p.seat%8]}" data-act="target" data-id="${p.id}" data-seat="${p.seat+1}" data-can-target="${canTarget?1:0}" aria-label="${p.seat+1}号 ${esc(p.name)}${isMe?'，你':''}${dead?'，已阵亡':inGame?'，生命 '+p.hp:p.ready?'，已准备':'，未准备'}">${bubble}<span class="avatar-shell">${avatar(p.seat,dead?'dead':'normal')}${room.hostId===p.id?'<span class="host-badge" title="房主">'+icon('crown',12)+'</span>':''}${!p.connected?'<span class="disconnected-badge" title="连接中">!</span>':''}${selected&&canTarget?'<span class="target-check">'+icon('check',12)+'</span>':''}</span><span class="seat-name"><span class="seat-label"><span class="seat-number">${p.seat+1}号</span> ${esc(p.name)} ${isMe?'<b>你</b>':''}</span>${seatRating(p)}</span><span class="seat-detail" data-act="toggle-status" data-id="${p.id}" title="展开 / 收起状态栏">${playerStatus(p,!!ui.statusOpen[p.id])}</span>${delta?.damage?'<span class="damage-float">−'+delta.damage+' ♥</span>':''}${delta?.healing?'<span class="heal-float">+'+delta.healing+' ♥</span>':''}</button>`;
   }).join('')+(['interrupt','reveal'].includes(room.phase)?renderActionTable(room):'')+renderEmoteBubbles(room,inGame);
 }
 function renderEmoteBubbles(room,inGame){

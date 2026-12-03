@@ -24,10 +24,12 @@ export function createProfileStore(directory, gameId) {
       room_name TEXT NOT NULL, game_number INTEGER NOT NULL, rounds INTEGER NOT NULL,
       outcome TEXT NOT NULL, winner_name TEXT, ended_at INTEGER NOT NULL, participants TEXT NOT NULL,
       rating_delta INTEGER NOT NULL DEFAULT 0,
+      ladder_scored INTEGER,
       PRIMARY KEY (user_id, match_id)
     );
     CREATE INDEX IF NOT EXISTS results_by_user ON match_results (user_id, mode, ended_at DESC);
     CREATE INDEX IF NOT EXISTS results_by_visit ON match_results (visit_id, ended_at DESC);
+    CREATE INDEX IF NOT EXISTS results_by_mode_match ON match_results (mode, match_id, user_id);
     CREATE TABLE IF NOT EXISTS achievements (
       user_id TEXT NOT NULL, achievement_id TEXT NOT NULL, unlocked_at INTEGER NOT NULL,
       PRIMARY KEY (user_id, achievement_id)
@@ -40,15 +42,26 @@ export function createProfileStore(directory, gameId) {
   `);
   const resultColumns = new Set(db.prepare('PRAGMA table_info(match_results)').all().map(column => column.name));
   if (!resultColumns.has('rating_delta')) db.exec('ALTER TABLE match_results ADD COLUMN rating_delta INTEGER NOT NULL DEFAULT 0');
+  if (!resultColumns.has('ladder_scored')) db.exec('ALTER TABLE match_results ADD COLUMN ladder_scored INTEGER');
   const markDay = db.prepare('INSERT OR IGNORE INTO login_days VALUES (?, ?)');
   const countDays = db.prepare('SELECT COUNT(*) AS count FROM login_days WHERE user_id = ?');
   const enter = db.prepare('INSERT INTO room_visits (id,user_id,room_id,room_name,entered_at) VALUES (?,?,?,?,?)');
   const exit = db.prepare('UPDATE room_visits SET exited_at = ? WHERE id = ? AND exited_at IS NULL');
-  const insertResult = db.prepare(`INSERT OR IGNORE INTO match_results (user_id,match_id,mode,visit_id,room_name,game_number,rounds,outcome,winner_name,ended_at,participants,rating_delta) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const insertResult = db.prepare(`INSERT OR IGNORE INTO match_results (user_id,match_id,mode,visit_id,room_name,game_number,rounds,outcome,winner_name,ended_at,participants,rating_delta,ladder_scored) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const totals = db.prepare(`SELECT mode, COUNT(*) AS games, SUM(outcome = 'win') AS wins,
     SUM(outcome = 'loss') AS losses, SUM(outcome = 'draw') AS draws FROM match_results WHERE user_id = ? GROUP BY mode`);
   const roomTotals = db.prepare(`SELECT COUNT(*) AS games, COALESCE(SUM(outcome = 'win'),0) AS wins
     FROM match_results WHERE user_id = ? AND mode = 'room'`);
+  // Historical rows lack eligibility: a nonzero change for anyone in that
+  // match proves it was scored, even if this particular player's change was zero.
+  const ladderTotals = db.prepare(`SELECT COUNT(*) AS games, COALESCE(SUM(r.rating_delta > 0),0) AS gains
+    FROM match_results r WHERE r.user_id = ? AND r.mode = 'room' AND EXISTS (
+      SELECT 1 FROM match_results other WHERE other.mode = r.mode AND other.match_id = r.match_id
+        AND other.user_id <> r.user_id
+    ) AND (r.ladder_scored = 1 OR (r.ladder_scored IS NULL AND EXISTS (
+      SELECT 1 FROM match_results scored WHERE scored.mode = r.mode AND scored.match_id = r.match_id
+        AND scored.rating_delta <> 0
+    )))`);
   const earn = db.prepare('INSERT OR IGNORE INTO achievements VALUES (?, ?, ?)');
   const earned = db.prepare('SELECT achievement_id AS id, unlocked_at AS unlockedAt FROM achievements WHERE user_id = ? ORDER BY unlocked_at, rowid');
   const insertRound = db.prepare('INSERT OR IGNORE INTO achievement_rounds VALUES (?, ?, ?, ?)');
@@ -69,6 +82,7 @@ export function createProfileStore(directory, gameId) {
 
   return {
     roomStats(userId) { return roomTotals.get(userId); },
+    ladderStats(userId) { return ladderTotals.get(userId); },
     earned(userId) { return earned.all(userId); },
     recordAchievementRound(userId, matchId, round, move, kills, at = Date.now()) {
       db.exec('BEGIN');
@@ -102,13 +116,15 @@ export function createProfileStore(directory, gameId) {
       exit.run(at, session.profileVisitId);
       session.profileVisitId = null;
     },
-    record(matchId, results, rounds, { roomName, gameNumber, winnerName, participants = [], endedAt = Date.now() }) {
+    record(matchId, results, rounds, { roomName, gameNumber, winnerName, participants = [], endedAt = Date.now(), ladderScored }) {
       const finalPlayers = JSON.stringify(participants);
       db.exec('BEGIN');
       try {
         const unlocked = [];
         for (const p of results) {
-          const { changes } = insertResult.run(p.userId, matchId, 'room', p.visitId ?? null, roomName, gameNumber, rounds, p.outcome, winnerName ?? null, endedAt, finalPlayers, p.ratingDelta ?? 0);
+          const { changes } = insertResult.run(p.userId, matchId, 'room', p.visitId ?? null, roomName, gameNumber, rounds,
+            p.outcome, winnerName ?? null, endedAt, finalPlayers, p.ratingDelta ?? 0,
+            typeof ladderScored === 'boolean' ? Number(ladderScored) : null);
           if (gameId === 'zaizai' && changes) {
             const ids = [
               ...[1, 10, 100].filter(n => p.outcome === 'win' && roomTotals.get(p.userId).wins >= n).map(n => 'wins-' + n),

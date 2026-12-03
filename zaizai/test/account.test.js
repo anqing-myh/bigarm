@@ -5,8 +5,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { DatabaseSync } from 'node:sqlite';
 import { calculateMultiplayerElo, placementsByElimination } from '../../game-account/elo.mjs';
 import { readPlayerRating, readLeaderboard } from '../../game-account/zaizai-ladder.mjs';
+import { createProfileStore } from '../../game-account/profile-store.mjs';
 import { createServer } from '../server/index.js';
 import { accountTests } from '../../game-account/test-suite.mjs';
 
@@ -59,16 +61,43 @@ test('account adapter rejects legacy or malformed responses and bounds the sorte
   }));
   const board = readLeaderboard({ initialRating: 1200, season: 'alltime', players });
   assert.equal(board.length, 100);
-  assert.deepEqual(board[0], { name: 'Player 101', rating: 1301, games: 1, wins: 1 });
+  assert.deepEqual(board[0], { userId: 'p101', name: 'Player 101', rating: 1301 });
   assert.equal(board.at(-1).rating, 1202);
-  const { games, wins, ...legacy } = players[0];
-  assert.deepEqual(readLeaderboard({ initialRating: 1200, season: 'alltime', players: [legacy] }),
-    [{ name: 'Player 0', rating: 1200, games: null, wins: null }]);
-  for (const invalid of [{ ...legacy, wins }, { ...legacy, games, wins: games + 1 }, { ...legacy, games: '1', wins }]) {
-    assert.throws(() => readLeaderboard({ initialRating: 1200, season: 'alltime', players: [invalid] }));
-  }
+  assert.deepEqual(readLeaderboard({ initialRating: 1200, season: 'alltime', players: [{ ...players[0], games: null }] }),
+    [{ userId: 'p0', name: 'Player 0', rating: 1200 }]);
   assert.throws(() => readLeaderboard({ initialRating: 1200, season: 'alltime', players: [players[0], players[0]] }));
   assert.throws(() => readLeaderboard({ initialRating: 1200, season: 'alltime', entries: players }));
+});
+
+test('ladder stats migrate old rows without changing win totals or counting unknown zero-delta games', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'zaizai-ladder-history-'));
+  let store;
+  try {
+    const db = new DatabaseSync(path.join(dir, 'profiles.sqlite'));
+    try {
+      db.exec(`CREATE TABLE match_results (
+        user_id TEXT, match_id TEXT, mode TEXT, visit_id TEXT, room_name TEXT, game_number INTEGER,
+        rounds INTEGER, outcome TEXT, winner_name TEXT, ended_at INTEGER, participants TEXT, rating_delta INTEGER,
+        PRIMARY KEY(user_id, match_id)
+      )`);
+      const add = db.prepare("INSERT INTO match_results VALUES (?, ?, 'room', NULL, 'test', 1, 1, ?, NULL, 1, '[]', ?)");
+      add.run('a', 'old-solo', 'win', 0);
+      add.run('a', 'old-unknown', 'draw', 0);
+      add.run('b', 'old-unknown', 'draw', 0);
+      add.run('a', 'old-scored', 'loss', 0);
+      add.run('b', 'old-scored', 'loss', 6);
+      add.run('c', 'old-scored', 'win', -5);
+    } finally { db.close(); }
+    store = createProfileStore(dir, 'zaizai');
+    assert.deepEqual({ ...store.ladderStats('a') }, { games: 1, gains: 0 });
+    assert.deepEqual({ ...store.ladderStats('b') }, { games: 1, gains: 1 });
+    assert.deepEqual({ ...store.roomStats('a') }, { games: 3, wins: 1 });
+    const players = ['a', 'b'].map(userId => ({ userId, outcome: 'draw', ratingDelta: 0 }));
+    store.record('new-draw', players, 1, { roomName: 'test', gameNumber: 2, ladderScored: true });
+    store.record('new-unscored', players, 1, { roomName: 'test', gameNumber: 3, ladderScored: false });
+    assert.deepEqual({ ...store.ladderStats('a') }, { games: 2, gains: 0 });
+    assert.deepEqual({ ...store.roomStats('a') }, { games: 5, wins: 1 });
+  } finally { store?.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
 test('ZAIZAI room ladder: cross-session seats, guest winner, profile agreement and unavailable snapshots', async t => {
@@ -80,6 +109,8 @@ test('ZAIZAI room ladder: cross-session seats, guest winner, profile agreement a
   const ratings = { [aUser]: 1200, [bUser]: 1200 };
   const matches = [];
   let ladderOnline = false, leaderboardReads = 0;
+  let confirmMatch;
+  const confirmation = new Promise(resolve => { confirmMatch = resolve; });
   const server = createServer({ account: {
     env: { XUANTIAN_AUTH_ORIGIN: origin, XUANTIAN_CLIENT_ID: 'zaizai', XUANTIAN_CLIENT_SECRET: 'test',
       XUANTIAN_REDIRECT_URI: 'https://zaizai.example.test/auth/callback', XUANTIAN_MATCH_OUTBOX: outbox,
@@ -114,8 +145,9 @@ test('ZAIZAI room ladder: cross-session seats, guest winner, profile agreement a
       assert.equal(url.pathname, '/api/game/zaizai/matches');
       const { players, matchId } = JSON.parse(req.body);
       matches.push({ players, matchId });
+      if (players.some(p => p.ratingDelta !== 0)) await confirmation;
       for (const p of players) ratings[p.userId] = Math.max(0, ratings[p.userId] + p.ratingDelta);
-      return Response.json({ ok: true }, { status: 201 });
+      return Response.json({ matchId, players: players.map(p => ({ ...p, ratingAfter: ratings[p.userId] })) }, { status: 201 });
     }
   } }).listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -148,9 +180,12 @@ test('ZAIZAI room ladder: cross-session seats, guest winner, profile agreement a
   const guest = { Authorization: 'Bearer ' + token };
   assert.equal((await req('/leaderboard')).status, 200);
   assert.equal((await req('/auth/leaderboard')).status, 503);
-  assert.equal((await profile(a)).ladder, null);
+  const unavailable = await profile(a);
+  assert.equal(unavailable.ladder, null);
+  assert.equal(unavailable.ladderRank, null);
   assert.equal((await command(a, 'create', { capacity: 3 })).status, 200);
   const { room: { id: roomId } } = await state(a);
+  assert.equal((await state(a)).room.players[0].rating, null);
   assert.equal((await command(a2, 'create', { capacity: 3 })).status, 400);
   assert.equal((await command(guest, 'create', { capacity: 3 })).status, 200);
   const otherRoom = (await state(guest)).room.id;
@@ -189,6 +224,8 @@ test('ZAIZAI room ladder: cross-session seats, guest winner, profile agreement a
   assert.equal((await command(a2, 'leave')).status, 200);
   assert.equal((await command(a, 'join', { roomId })).status, 200);
   await state(a);
+  await waitFor(async () => (await state(b)).room.players.some(p => p.name === 'A' && p.rating === 1200));
+  assert.ok((await state(b)).room.players.some(p => p.name === 'Guest' && !p.registered && p.rating === null));
   await play();
   const firstGuestTimes = new Map(firstGuestUnlocks.map(item => [item.id, item.at]));
   assert.ok((await state(guest)).achievements.every(item => firstGuestTimes.get(item.id) === item.at),
@@ -196,8 +233,14 @@ test('ZAIZAI room ladder: cross-session seats, guest winner, profile agreement a
   await waitFor(() => matches.length === 2);
   assert.deepEqual(Object.fromEntries(matches[1].players.map(p => [p.userId, [p.outcome, p.ratingDelta]])),
     { [aUser]: ['loss', 20], [bUser]: ['loss', -12] });
+  const oldSeat = (await state(b)).room.players.find(p => p.name === 'B');
+  assert.equal(oldSeat.rating, 1200);
+  assert.equal(oldSeat.ratingPending, true);
+  confirmMatch();
+  await waitFor(async () => (await state(guest)).room.players.some(p => p.name === 'B' && p.rating === 1188 && !p.ratingPending));
   const summary = await profile(a);
   assert.equal(summary.ladder, 1220);
+  assert.equal(summary.ladderRank, 1);
   assert.equal(summary.visits[0].ratingDelta, 20);
   assert.deepEqual(summary.achievements.map(a => a.id).sort(), ['first-move', 'move-charge']);
   const summaryRoute = '/auth/account-summary?userId=' + aUser;
@@ -208,11 +251,22 @@ test('ZAIZAI room ladder: cross-session seats, guest winner, profile agreement a
   assert.deepEqual(detail.matches.map(m => m.ratingDelta), [20]);
   assert.equal((await profile(b)).visits[0].ratingDelta, -12);
   const board = { players: [
-    { name: 'A', rating: 1220, games: 2, wins: 0 }, { name: 'B', rating: 1188, games: 2, wins: 0 }
+    { name: 'A', rating: 1220, games: 1, gains: 1 }, { name: 'B', rating: 1188, games: 1, gains: 0 }
   ] };
   for (let i = 0; i < 2; i++) assert.deepEqual(await (await req('/auth/leaderboard')).json(), board);
-  assert.equal(leaderboardReads, 2); // one failed lookup, then one cached success
-  await command(b, 'leave');
+  assert.equal(leaderboardReads, 3); // two failed lookups, then one cached success
+  // A guest-only opponent adds a personal win even while the rank list is cached.
+  await command(b, 'ready');
+  await command(guest, 'ready');
+  assert.equal((await state(b)).room.phase, 'selecting');
   await command(guest, 'leave');
-  assert.equal(matches.length, 2);
+  await waitFor(() => matches.length === 3);
+  assert.deepEqual(matches[2].players.map(p => [p.userId, p.outcome, p.ratingDelta]), [[bUser, 'win', 0]]);
+  const soloOverview = await profile(b);
+  assert.equal(soloOverview.ladderRank, 2);
+  assert.deepEqual([soloOverview.modes[0].games, soloOverview.modes[0].wins], [3, 1]);
+  assert.deepEqual(await (await req('/auth/leaderboard')).json(), board);
+  assert.equal((await state(b)).room.players.find(p => p.name === 'B').rating, 1188);
+  await command(b, 'leave');
+  assert.equal(matches.length, 3);
 });

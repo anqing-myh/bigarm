@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/profile.css?v=3">
   <link rel="stylesheet" href="/leaderboard.css?v=2">
-  <script src="/leaderboard.js?v=2" defer></script>
+  <script src="/leaderboard.js?v=3" defer></script>
 </head>
 <body class="profile-page ladder-page">
   <header class="site-header profile-header">
@@ -25,11 +25,11 @@
       <div class="profile-emblem" aria-hidden="true"><div class="emblem-ring"></div><span class="ladder-emblem">✦</span></div>
     </section>
     <section class="panel battle-history ladder-board" aria-labelledby="board-title">
-      <div class="panel-heading"><h2 id="board-title">天梯前 100</h2><span class="profile-chip">按天梯分排序</span></div>
+      <div class="panel-heading"><h2 id="board-title">天梯前 100</h2><span class="profile-chip">上分率 = 上分场 ÷ 天梯场次</span></div>
       <p class="record-empty" id="ladder-status" role="status">正在读取排行榜…</p>
       <button class="secondary-button" type="button" id="ladder-retry" hidden>重试</button>
       <table id="ladder-table" hidden>
-        <thead><tr><th scope="col">排名</th><th scope="col">玩家</th><th scope="col" aria-sort="descending">天梯分</th><th scope="col">总场次</th><th scope="col">总胜场</th><th scope="col">胜率</th></tr></thead>
+        <thead><tr><th scope="col">排名</th><th scope="col">玩家</th><th scope="col" aria-sort="descending">天梯分</th><th scope="col">天梯场次</th><th scope="col">上分场</th><th scope="col">上分率</th></tr></thead>
         <tbody id="ladder-rows"></tbody>
       </table>
     </section>

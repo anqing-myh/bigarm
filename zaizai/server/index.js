@@ -33,7 +33,10 @@ function roomView(room, session) {
   const visible = ['interrupt', 'reveal', 'finished'].includes(room.phase);
   return {
     id: room.id, name: room.name, hostId: room.hostId, capacity: room.capacity, phase: room.phase, round: room.round,
-    players: room.players.map(playerView), deadline: room.deadline,
+    players: room.players.map(p => {
+      const state = room.ratings.get(p.id);
+      return { ...playerView(p), registered: p.registered, rating: state?.value ?? null, ratingPending: !!state?.pending };
+    }), deadline: room.deadline,
     emotes: (room.emotes || []).filter(emote => now() - emote.sentAt < EMOTE_DURATION_MS),
     submitted: Object.keys(room.actions), ownAction: room.actions[session.id] || null,
     actions: visible ? room.actions : null,
@@ -81,6 +84,16 @@ function unlockGuestAchievements(session, ids) {
   }
 }
 function broadcast() { for (const s of sessions.values()) if (s.streams.size) sendState(s); }
+function refreshRoomRating(room, session, accounts) {
+  if (!session.account) return;
+  const request = { value: room.ratings.get(session.id)?.value ?? null };
+  room.ratings.set(session.id, request);
+  void accounts.roomRating(session).then(value => {
+    if (rooms.get(room.id) !== room || session.roomId !== room.id || room.ratings.get(session.id) !== request) return;
+    request.value = value ?? request.value;
+    broadcast();
+  });
+}
 // Quick tunnels buffer SSE; polling clients renew their presence with each state request.
 function renewPollingPresence(session) {
   session.pollUntil = now() + DISCONNECT_MS;
@@ -135,11 +148,18 @@ function lockMatch(room, result) {
     outcome: room.lastMatch.winnerId === null ? 'draw' : player.id === room.lastMatch.winnerId ? 'win' : 'loss',
     ratingDelta: deltas[player.id] || 0
   }));
-  const unlocked = entry?.accounts.report(entry.matchId, results, room.round, {
+  const report = entry?.accounts.report(entry.matchId, results, room.round, {
     roomName: room.name, gameNumber: room.gameNumber, winnerName: room.lastMatch.winnerName, endedAt: room.lastMatch.endedAt,
+    ladderScored: !!entry.reservation,
     participants: room.lastMatch.players.map(({ name, hp }) => ({ name, hp }))
   });
-  for (const { playerId, id } of unlocked || []) notifyAchievement(playerId, achievementView(id));
+  if (report?.queued) {
+    for (const p of results) {
+      if (!p.ratingDelta || !room.ratings.has(p.id)) continue;
+      room.ratings.set(p.id, { value: entry.reservation.ratings[p.id], pending: true });
+    }
+  }
+  for (const { playerId, id } of report?.unlocked || []) notifyAchievement(playerId, achievementView(id));
   for (const session of room.guests.values()) {
     const wins = session.id === room.lastMatch.winnerId
       ? (session.guestWins = (session.guestWins || 0) + 1) : 0;
@@ -268,6 +288,7 @@ function maybeStart(room) {
 }
 function startGame(room, members, roster, reservation) {
   clearTimeout(room.timer);
+  if (reservation) for (const p of roster) room.ratings.set(p.id, { value: reservation.ratings[p.id] });
   room.players = members.sort((a, b) => a.seat - b.seat).map(p => ({ ...p, hp: 1, energy: 0, hammers: 0, shields: 0, guards: 0, bannedMove: null, ready: false, left: false }));
   room.pendingAvalanche = null;
   room.kills = {};
@@ -284,13 +305,14 @@ function startGame(room, members, roster, reservation) {
   room.round = 0;
   beginRound(room);
 }
-function makePlayer(session, seat) { return { id: session.id, name: session.name, seat, connected: session.streams.size > 0 || session.pollUntil > now(), ready: false, hp: 1, energy: 0, hammers: 0, shields: 0, guards: 0, bannedMove: null, left: false }; }
+function makePlayer(session, seat) { return { id: session.id, name: session.name, seat, registered: !!session.account, connected: session.streams.size > 0 || session.pollUntil > now(), ready: false, hp: 1, energy: 0, hammers: 0, shields: 0, guards: 0, bannedMove: null, left: false }; }
 function leaveRoom(session) {
   const room = rooms.get(session.roomId);
   if (room) accountsByRoom.get(room)?.accounts.exitRoom(session);
   session.roomId = null;
   if (!room) return;
   const player = room.players.find(p => p.id === session.id);
+  room.ratings.delete(session.id);
   if (player) {
     player.ready = false;
     if (inGame(room)) {
@@ -341,6 +363,19 @@ export function createServer(options = {}) {
   };
   const accounts = createGameAccount('zaizai', {
     ...options.account, sessions, createSession,
+    onRatingConfirmation(userIds, players) {
+      const updated = new Set(userIds);
+      const confirmed = new Map(Array.isArray(players) ? players.filter(p =>
+        Number.isSafeInteger(p?.ratingAfter) && p.ratingAfter >= 0).map(p => [p.userId, p.ratingAfter]) : []);
+      for (const session of sessions.values()) {
+        if (!updated.has(session.account?.id)) continue;
+        const room = rooms.get(session.roomId);
+        if (!room) continue;
+        if (confirmed.has(session.account.id)) room.ratings.set(session.id, { value: confirmed.get(session.account.id) });
+        else refreshRoomRating(room, session, accounts);
+      }
+      broadcast();
+    },
     closeSession(session) {
       clearTimeout(session.pollTimer);
       clearTimeout(session.disconnectTimer);
@@ -428,9 +463,11 @@ export function createServer(options = {}) {
             let id; do { id = randomBytes(3).toString('hex').toUpperCase(); } while (rooms.has(id));
             room = { id, name: cleanName(body.name, '', 20) || `${session.name}的房间`, hostId: session.id, capacity, phase: 'waiting', round: 0, gameNumber: 0, lastMatch: null, scores: {}, players: [makePlayer(session, 0)], actions: {}, interrupts: {}, emotes: [], result: null, history: [], announcements: [], kills: {}, lastKillRound: {}, matchPlayers: 0, deadline: null, createdAt: now(), updatedAt: now() };
             if (accounts.enabled) accountsByRoom.set(room, { accounts });
+            room.ratings = new Map();
             rememberPlayer(room, room.players[0]);
             rooms.set(id, room); session.roomId = id;
             accounts.enterRoom(session, room);
+            refreshRoomRating(room, session, accounts);
             break;
           }
           case '/api/rooms/join': {
@@ -451,6 +488,7 @@ export function createServer(options = {}) {
             rememberPlayer(target, player);
             session.roomId = target.id;
             accounts.enterRoom(session, target);
+            refreshRoomRating(target, session, accounts);
             break;
           }
           case '/api/rooms/leave': leaveRoom(session); break;

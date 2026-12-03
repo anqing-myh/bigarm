@@ -214,3 +214,7 @@ dialog .battle-log .log-content{max-height:min(52dvh,480px)}
 #achievement-toast[data-stars="4"]{--achievement-accent:#d2b6ff;--achievement-bg:#2b2040}
 #achievement-toast[data-stars="5"]{--achievement-accent:#ffd47c;--achievement-bg:#342818}
 #achievement-toast[hidden]{display:none}
+.seat-name:has(.seat-rating){display:flex;align-items:center;justify-content:center;gap:3px}
+.seat-label{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.seat-rating{flex:none;font-size:.88em;font-variant-numeric:tabular-nums;color:#c4f582;border:1px solid #526744;border-radius:4px;padding:0 3px}
+.seat-rating.guest,.seat-rating.pending{color:#acbba2}

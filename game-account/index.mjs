@@ -24,8 +24,9 @@ export async function serveProfilePage(req, res, pathname, gameId, publicDir) {
     const home = await readFile(path.join(publicDir, 'index.html'), 'utf8');
     const icon = home.match(/<link rel="icon"[^>]*\bhref="([^"]+)"[^>]*>/)?.[1] || '';
     const bigarm = gameId === 'bigarm';
-    content = content.toString('utf8').replace(/@@(GAME|NAME|WORDMARK|ICON)@@/g, (_, key) => ({
-      GAME: gameId, NAME: bigarm ? '大臂' : '仔仔', WORDMARK: bigarm ? 'BIGARM ARENA' : 'ZAIZAI ARENA', ICON: icon
+    content = content.toString('utf8').replace(/@@(GAME|NAME|WORDMARK|ICON|LADDER_LINK)@@/g, (_, key) => ({
+      GAME: gameId, NAME: bigarm ? '大臂' : '仔仔', WORDMARK: bigarm ? 'BIGARM ARENA' : 'ZAIZAI ARENA', ICON: icon,
+      LADDER_LINK: gameId === 'zaizai' ? '<a class="secondary-button profile-ladder-link" href="/leaderboard">天梯排行榜 →</a>' : ''
     })[key]);
   }
   res.writeHead(200, { 'Content-Type': file[1] + '; charset=utf-8', 'Cache-Control': 'no-cache' });
@@ -54,9 +55,9 @@ export function accountAlreadyInRoom(session, sessions) {
   );
 }
 
-function createOutbox(dir, request, gameId, log, retryMs) {
+function createOutbox(dir, request, gameId, log, retryMs, onRatingConfirmation) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  let working = false, closed = false;
+  let working = false, closed = false, rerun = false;
   const pending = new Set();
   const postponed = new Map();
   const endpoint = '/api/game/' + gameId + '/matches';
@@ -72,12 +73,19 @@ function createOutbox(dir, request, gameId, log, retryMs) {
         const file = path.join(dir, name);
         try {
           const body = await readFile(file, 'utf8');
+          const match = gameId === 'zaizai' ? JSON.parse(body) : null;
           const response = await request(endpoint, { body });
+          const updatedIds = match?.players.filter(p => p.ratingDelta !== 0).map(p => p.userId) ?? [];
           if (response.status === 200 || response.status === 201) {
+            const receipt = updatedIds.length ? await response.json().catch(() => null) : null;
             await unlink(file);
+            if (updatedIds.length) {
+              onRatingConfirmation(updatedIds, receipt?.matchId === match.matchId ? receipt.players : null);
+            }
           } else if ([400, 404, 409, 413, 415, 422].includes(response.status)) {
             await rename(file, file + '.rejected');
             log('战绩被账号中心拒绝（HTTP ' + response.status + '）：' + name);
+            if (updatedIds.length) onRatingConfirmation(updatedIds, null);
           } else {
             throw new Error('HTTP ' + response.status);
           }
@@ -91,7 +99,10 @@ function createOutbox(dir, request, gameId, log, retryMs) {
       }
     } catch {
       log('无法读取待上报战绩目录。');
-    } finally { working = false; }
+    } finally {
+      working = false;
+      if (rerun) { rerun = false; void drain(); }
+    }
   }
   const timer = setInterval(drain, retryMs);
   timer.unref();
@@ -109,7 +120,7 @@ function createOutbox(dir, request, gameId, log, retryMs) {
       return false;
     },
     report(matchId, results, rounds) {
-      if (!results?.length || closed) return;
+      if (!results?.length || closed) return false;
       const players = results.map(p => ({
         userId: p.userId, outcome: p.outcome, ratingDelta: p.ratingDelta ?? 0,
         details: { rounds }
@@ -122,16 +133,19 @@ function createOutbox(dir, request, gameId, log, retryMs) {
         renameSync(temp, file);
       } catch {
         log('无法保存待上报战绩：' + matchId);
-        return;
+        return false;
       }
       pending.add(path.basename(file));
-      void drain();
+      if (working) rerun = true;
+      else void drain();
+      return true;
     }
   };
 }
 
 export function createGameAccount(gameId, { env = process.env, sessions, createSession, closeSession,
-  fetcher = fetch, log = message => console.warn('[' + gameId + ' account] ' + message), retryMs = 30_000 } = {}) {
+  fetcher = fetch, log = message => console.warn('[' + gameId + ' account] ' + message), retryMs = 30_000,
+  onRatingConfirmation = () => {} } = {}) {
   const { XUANTIAN_AUTH_ORIGIN: origin, XUANTIAN_CLIENT_ID: id, XUANTIAN_CLIENT_SECRET: secret,
     XUANTIAN_REDIRECT_URI: redirectUri, XUANTIAN_MATCH_OUTBOX: outboxDir } = env;
   const enabled = [origin, id, secret, redirectUri, outboxDir].some(Boolean);
@@ -160,7 +174,10 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
     headers: { Authorization: bearer ? 'Bearer ' + bearer : authorization, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
     body, signal: AbortSignal.timeout(4500), redirect: 'error'
   });
-  const outbox = enabled ? createOutbox(outboxDir, request, id, log, retryMs) : null;
+  const outbox = enabled ? createOutbox(outboxDir, request, id, log, retryMs, (userIds, players) => {
+    leaderboardCache = null;
+    onRatingConfirmation(userIds, players);
+  }) : null;
   const profiles = enabled ? createProfileStore(outboxDir, gameId) : null;
   const summaryToken = env.ZAIZAI_ACCOUNT_SUMMARY_TOKEN;
   const summaryDigest = gameId === 'zaizai' && summaryToken?.length >= 32
@@ -261,7 +278,7 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
     leaderboardRequest ??= (async () => {
       const response = await request('/api/game/' + id + '/leaderboard?season=alltime');
       if (!response.ok) throw new Error('leaderboard unavailable');
-      const data = readLeaderboard(await response.json(), { includeIdentity: true });
+      const data = readLeaderboard(await response.json());
       leaderboardCache = { expires: Date.now() + 30_000, data };
       return data;
     })().finally(() => { leaderboardRequest = null; });
@@ -317,7 +334,11 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
                 const item = achievementView(id);
                 return item ? [{ ...item, unlockedAt }] : [];
               });
-              try { data.ladder = await rating(session.account.id); } catch { data.ladder = null; }
+              const userId = session.account.id;
+              const board = await leaderboard().catch(() => []);
+              const index = board.findIndex(player => player.userId === userId);
+              data.ladderRank = index < 0 ? null : index + 1;
+              data.ladder = index < 0 ? await rating(userId).catch(() => null) : board[index].rating;
             }
             json(res, 200, { game: gameId, ...data });
           }
@@ -337,7 +358,7 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
         if (!enabled || gameId !== 'zaizai') { json(res, 404, { error: '排行榜暂不可用。' }); return true; }
         try {
           const players = (await leaderboard()).map(({ userId, name, rating }) =>
-            ({ name, rating, ...profiles.roomStats(userId) }));
+            ({ name, rating, ...profiles.ladderStats(userId) }));
           json(res, 200, { players });
         }
         catch { json(res, 503, { error: '排行榜暂时不可用，请稍后重试。' }); }
@@ -410,6 +431,10 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
     },
     enterRoom: (session, room) => recordProfile(store => store.enter(session, room)),
     exitRoom: session => recordProfile(store => store.exit(session)),
+    async roomRating(session) {
+      if (!enabled || gameId !== 'zaizai' || !session.account?.id) return null;
+      try { return await rating(session.account.id); } catch { return null; }
+    },
     achievementRound(player, matchId, round, move, kills) {
       return (recordProfile(store => store.recordAchievementRound(player.userId, matchId, round, move, kills)) ?? [])
         .map(achievementView).filter(Boolean);
@@ -438,8 +463,9 @@ export function createGameAccount(gameId, { env = process.env, sessions, createS
         rounds = details;
         details = legacyDetails;
       }
-      outbox?.report(matchId, results, rounds);
-      if (results?.length) return recordProfile(store => store.record(matchId, results, rounds, details));
+      const queued = outbox?.report(matchId, results, rounds);
+      const unlocked = results?.length ? recordProfile(store => store.record(matchId, results, rounds, details)) : [];
+      return { queued, unlocked };
     },
     close() { clearInterval(cleanup); outbox?.close(); closed = true; profiles?.close(); }
   };

@@ -31,7 +31,7 @@ try {
       });
       const match = { roomName: '测试房', gameNumber: 1, rounds: 2, outcome: 'win', endedAt: Date.now(), ratingDelta: 16 };
       await context.route('**/auth/profile', route => route.fulfill({ json: {
-        game, name: self.name, loginDays: 2, ladder: game === 'zaizai' ? 1206 : null, inRoom: false,
+        game, name: self.name, loginDays: 2, ladder: game === 'zaizai' ? 1206 : null, ladderRank: 1, inRoom: false,
         modes: [{ id: 'room', name: '好友房间', available: true, games: 2, wins: 1, losses: 1, draws: 0 },
           { id: 'matching', name: '匹配', available: false, games: 0, wins: 0, losses: 0, draws: 0 }],
         visits: game === 'zaizai' ? [{ id: 'visit', roomName: '测试房', games: 2, wins: 1, losses: 1, draws: 0, ratingDelta: 6, enteredAt: Date.now(), exitedAt: Date.now() }] : null,
@@ -71,7 +71,7 @@ try {
           ? route.fulfill({ status: 503, json: { error: 'unavailable' } })
           : route.fulfill({ json: { players: Array.from({ length: 100 }, (_, i) =>
             ({ name: i === 0 ? '<b>' + 'LongName'.repeat(12) + '</b>' : '玩家 ' + i, rating: 1350 - i,
-              games: i === 1 ? 0 : i === 2 ? null : 12, wins: i === 1 ? 0 : i === 2 ? null : 4 })) } }));
+              games: i === 1 ? 0 : i === 2 ? null : 12, gains: i === 1 ? 0 : i === 2 ? null : 4 })) } }));
         await page.getByRole('link', { name: '天梯排行榜' }).click();
         await page.waitForURL('**/leaderboard');
         assert.equal(favicon, '/favicon.svg?v=2');
@@ -85,6 +85,7 @@ try {
         boardFails = false;
         await page.getByRole('button', { name: '重试' }).click();
         await page.locator('#ladder-rows tr').last().waitFor();
+        assert.deepEqual((await page.locator('#ladder-table th').allTextContents()).slice(2), ['天梯分', '天梯场次', '上分场', '上分率']);
         assert.equal(await page.locator('#ladder-rows tr').count(), 100);
         const stats = n => page.locator('#ladder-rows tr').nth(n).locator('td').allTextContents();
         assert.deepEqual((await stats(0)).slice(2), ['1350', '12', '4', '33.3%']);
@@ -108,13 +109,23 @@ try {
       assert.equal(await page.locator('html').getAttribute('data-game'), game);
       assert.doesNotMatch(await page.locator('main').innerText(), /北京时间去重|上线后开始统计/);
       if (game === 'zaizai') {
+        await page.getByRole('link', { name: /天梯排行榜/ }).click();
+        await page.waitForURL('**/leaderboard');
+        await page.goBack();
+        await page.getByText('2 天').waitFor();
         assert.equal(await page.locator('#rating').textContent(), '1206');
+        const rank = page.locator('#ladder-rank');
+        assert.equal(await rank.textContent(), '#1');
+        assert.equal(await rank.evaluate(el => getComputedStyle(el).color), 'rgb(255, 212, 124)');
         assert.equal(await page.getByText('天梯 +6', { exact: true }).evaluate(el => getComputedStyle(el).color), 'rgb(255, 146, 146)');
         await page.getByText(/进入：.*退出：/).click();
         const gain = page.getByText('天梯 +16', { exact: true }), drop = page.getByText('天梯 −10', { exact: true });
         await gain.waitFor();
         assert.equal(await gain.evaluate(el => getComputedStyle(el).color), 'rgb(255, 146, 146)');
         assert.equal(await drop.evaluate(el => getComputedStyle(el).color), 'rgb(156, 200, 255)');
+      } else {
+        assert.equal(await page.getByRole('link', { name: /天梯排行榜/ }).count(), 0);
+        assert.equal(await page.locator('#ladder-rank').isVisible(), false);
       }
       const win = page.getByText('胜利', { exact: true }), loss = page.getByText('失败', { exact: true });
       await win.waitFor();

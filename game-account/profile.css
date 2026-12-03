@@ -14,6 +14,7 @@
 .hero-identity{display:flex;gap:5px 9px;flex-wrap:wrap;align-items:center}
 .hero-identity span,.profile-chip{border:1px solid var(--edge);border-radius:99px;background:var(--panel-soft);padding:3px 9px;color:var(--muted);font-size:11px;white-space:nowrap}
 .hero-identity strong{font-size:17px;overflow-wrap:anywhere;min-width:0}
+.profile-ladder-link{margin-top:12px}
 .profile-emblem{position:relative;display:grid;place-items:center;justify-self:center;width:clamp(95px,17vw,174px);aspect-ratio:1}
 .profile-emblem img{width:55%;transform:rotate(-11deg);filter:drop-shadow(0 10px 24px #10161090)}
 [data-game=bigarm] .profile-emblem img{transform:rotate(9deg)}
@@ -33,6 +34,8 @@
 .profile-stat{padding:14px clamp(9px,3vw,24px)}
 .profile-stat span,.mode-summary dt,.mode-control span{color:var(--muted);font-size:12px}
 .profile-stat strong{display:block;color:var(--accent);font-size:clamp(17px,3vw,25px);line-height:1.3;overflow-wrap:anywhere}
+.profile-rating{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 .4em}
+.profile-rating #ladder-rank{font-size:clamp(17px,3.6vw,32px);color:#ffd47c;text-shadow:0 0 12px #ffce6959;white-space:nowrap}
 .profile-icon{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .tile-icon{box-sizing:border-box;width:40px;height:40px;padding:9px;color:var(--accent);background:#c4f58212;border:1px solid #c4f58226;border-radius:11px}
 .battle-history{padding:clamp(12px,3vw,24px);margin-bottom:14px}

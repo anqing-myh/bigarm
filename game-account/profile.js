@@ -121,6 +121,10 @@ async function loadProfile() {
     $('identity').hidden = false;
     $('days').textContent = profile.loginDays + ' 天';
     $('rating').textContent = profile.ladder ?? (profile.game === 'zaizai' ? '暂不可用' : '待开放');
+    const rank = profile.game === 'zaizai' && Number.isInteger(profile.ladderRank) && profile.ladderRank >= 1 && profile.ladderRank <= 100
+      ? profile.ladderRank : null;
+    $('ladder-rank').hidden = rank === null;
+    $('ladder-rank').textContent = rank === null ? '' : '#' + rank;
     $('mode').replaceChildren(...profile.modes.map(mode => Object.assign(make('option', mode.name), { value: mode.id })));
     renderMode();
     if (profile.game === 'zaizai') {
