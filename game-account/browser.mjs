@@ -30,8 +30,15 @@ try {
         return route.fulfill({ json: { ok: true, revoked: true } });
       });
       const match = { roomName: '测试房', gameNumber: 1, rounds: 2, outcome: 'win', endedAt: Date.now(), ratingDelta: 16 };
+      const achievements = [
+        { id: 'first-move', title: 'hello world', description: '第一次手动出招', stars: 3 },
+        { id: 'eight-players', title: '八仙过海', description: '完成一场八人对局', stars: 5 },
+        { id: 'kills-10', title: '战斗高手（II）', description: '累计击杀 10 名玩家', stars: 4 },
+        { id: 'move-charge', title: '欢迎来到仔仔！', description: '第一次使用「仔」', stars: 3 },
+        { id: 'wins-1', title: '我们是冠军！（I）', description: '第一次赢得对局', stars: 3 }
+      ];
       await context.route('**/auth/profile', route => route.fulfill({ json: {
-        game, name: self.name, loginDays: 2, ladder: game === 'zaizai' ? 1206 : null, ladderRank: 1, inRoom: false,
+        game, name: self.name, loginDays: 2, ladder: game === 'zaizai' ? 1206 : null, ladderRank: 1, achievements, inRoom: false,
         modes: [{ id: 'room', name: '好友房间', available: true, games: 2, wins: 1, losses: 1, draws: 0 },
           { id: 'matching', name: '匹配', available: false, games: 0, wins: 0, losses: 0, draws: 0 }],
         visits: game === 'zaizai' ? [{ id: 'visit', roomName: '测试房', games: 2, wins: 1, losses: 1, draws: 0, ratingDelta: 6, enteredAt: Date.now(), exitedAt: Date.now() }] : null,
@@ -117,6 +124,30 @@ try {
         const rank = page.locator('#ladder-rank');
         assert.equal(await rank.textContent(), '#1');
         assert.equal(await rank.evaluate(el => getComputedStyle(el).color), 'rgb(255, 212, 124)');
+        const checkProfileLayout = async columns => {
+          const geometry = await page.locator('.ladder-stat').evaluate(tile => {
+            const bounds = id => tile.querySelector(id).getBoundingClientRect();
+            return {
+              rankGap: bounds('#ladder-rank').left - bounds('#rating').right,
+              linkGap: bounds('.profile-ladder-link').left - bounds('#ladder-rank').right,
+              fits: bounds('.profile-ladder-link').right <= tile.getBoundingClientRect().right
+            };
+          });
+          assert.ok(geometry.fits && geometry.rankGap > geometry.linkGap && geometry.linkGap >= 0);
+          assert.equal(await page.locator('#achievement-list').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), columns);
+        };
+        await checkProfileLayout(2);
+        const titles = page.locator('.achievement-title');
+        assert.deepEqual(await titles.allTextContents(), ['八仙过海', '战斗高手（II）', 'hello world', '欢迎来到仔仔！', '我们是冠军！（I）']);
+        assert.deepEqual(await titles.evaluateAll(els => els.slice(0, 3).map(el => getComputedStyle(el).color)),
+          ['rgb(255, 212, 124)', 'rgb(210, 182, 255)', 'rgb(156, 200, 255)']);
+        assert.equal(await page.locator('.achievement-description').first().textContent(), '完成一场八人对局');
+        assert.doesNotMatch(await page.locator('#achievement-list').textContent(), /★/);
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await checkProfileLayout(4);
+        await page.setViewportSize({ width: 320, height: 800 });
+        await checkProfileLayout(2);
+        await page.setViewportSize({ width: 360, height: 800 });
         assert.equal(await page.getByText('天梯 +6', { exact: true }).evaluate(el => getComputedStyle(el).color), 'rgb(255, 146, 146)');
         await page.getByText(/进入：.*退出：/).click();
         const gain = page.getByText('天梯 +16', { exact: true }), drop = page.getByText('天梯 −10', { exact: true });

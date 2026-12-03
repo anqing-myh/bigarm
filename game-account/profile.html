@@ -7,8 +7,8 @@
   <title>@@NAME@@ · 个人主页</title>
   <link rel="icon" href="@@ICON@@">
   <link rel="stylesheet" href="/styles.css?v=profile-2">
-  <link rel="stylesheet" href="/profile.css?v=6">
-  <script src="/profile.js?v=5" defer></script>
+  <link rel="stylesheet" href="/profile.css?v=7">
+  <script src="/profile.js?v=6" defer></script>
 </head>
 <body class="profile-page">
   <svg class="profile-symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -27,7 +27,6 @@
         <span class="profile-kicker"><i class="live-dot"></i> PLAYER PROFILE</span>
         <h1 id="profile-title">个人主页</h1>
         <div id="identity" class="hero-identity" hidden><span>玄天账号</span><strong id="name"></strong></div>
-        @@LADDER_LINK@@
       </div>
       <div class="profile-emblem" aria-hidden="true">
         <div class="emblem-ring"></div>
@@ -46,7 +45,11 @@
     <section id="profile" hidden aria-label="个人记录">
       <div class="summary">
         <div class="profile-stat"><svg class="profile-icon tile-icon" aria-hidden="true"><use href="#i-calendar"/></svg><div><span>累计登录天数</span><strong id="days"></strong></div></div>
-        <div class="profile-stat"><svg class="profile-icon tile-icon" aria-hidden="true"><use href="#i-ladder"/></svg><div><span>天梯分数</span><div class="profile-rating"><strong id="rating">待开放</strong><strong id="ladder-rank" hidden></strong></div></div></div>
+        <div class="profile-stat ladder-stat">
+          <svg class="profile-icon tile-icon" aria-hidden="true"><use href="#i-ladder"/></svg>
+          <div><span>天梯分数</span><strong id="rating">待开放</strong></div>
+          <div class="ladder-actions"><strong id="ladder-rank" hidden></strong>@@LADDER_LINK@@</div>
+        </div>
       </div>
       <section class="panel battle-history" aria-labelledby="matches-title">
         <div class="panel-heading">

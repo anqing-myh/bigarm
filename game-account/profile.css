@@ -14,7 +14,6 @@
 .hero-identity{display:flex;gap:5px 9px;flex-wrap:wrap;align-items:center}
 .hero-identity span,.profile-chip{border:1px solid var(--edge);border-radius:99px;background:var(--panel-soft);padding:3px 9px;color:var(--muted);font-size:11px;white-space:nowrap}
 .hero-identity strong{font-size:17px;overflow-wrap:anywhere;min-width:0}
-.profile-ladder-link{margin-top:12px}
 .profile-emblem{position:relative;display:grid;place-items:center;justify-self:center;width:clamp(95px,17vw,174px);aspect-ratio:1}
 .profile-emblem img{width:55%;transform:rotate(-11deg);filter:drop-shadow(0 10px 24px #10161090)}
 [data-game=bigarm] .profile-emblem img{transform:rotate(9deg)}
@@ -34,8 +33,11 @@
 .profile-stat{padding:14px clamp(9px,3vw,24px)}
 .profile-stat span,.mode-summary dt,.mode-control span{color:var(--muted);font-size:12px}
 .profile-stat strong{display:block;color:var(--accent);font-size:clamp(17px,3vw,25px);line-height:1.3;overflow-wrap:anywhere}
-.profile-rating{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 .4em}
-.profile-rating #ladder-rank{font-size:clamp(17px,3.6vw,32px);color:#ffd47c;text-shadow:0 0 12px #ffce6959;white-space:nowrap}
+[data-game=zaizai] .summary{grid-template-columns:minmax(0,1fr) minmax(0,1.65fr)}
+.ladder-actions{display:flex;align-items:center;gap:8px;margin-inline-start:auto}
+[data-game=bigarm] .ladder-actions{display:none}
+.ladder-actions #ladder-rank{font-size:clamp(20px,3.6vw,32px);color:#ffd47c;text-shadow:0 0 12px #ffce6959;white-space:nowrap}
+.ladder-actions .profile-ladder-link{white-space:nowrap}
 .profile-icon{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .tile-icon{box-sizing:border-box;width:40px;height:40px;padding:9px;color:var(--accent);background:#c4f58212;border:1px solid #c4f58226;border-radius:11px}
 .battle-history{padding:clamp(12px,3vw,24px);margin-bottom:14px}
@@ -66,17 +68,23 @@
 .record-empty{padding:24px 12px;text-align:center;border:1px dashed var(--edge);border-radius:9px;color:var(--muted);background:radial-gradient(ellipse at center,#c4f5820b,transparent)}
 .profile-footer{display:flex;justify-content:flex-end;margin-top:18px}
 .achievements{flex-wrap:wrap}
-.achievement-list{width:100%;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
-.earned-achievement{padding:9px 12px}
-.achievement-stars{display:block;color:#9cc8ff}
-.stars-4 .achievement-stars{color:#d2b6ff}
-.stars-5 .achievement-stars{color:#ffd47c}
+.achievement-list{width:100%;grid-template-columns:repeat(4,minmax(0,1fr))}
+.earned-achievement{padding:12px 14px}
+.achievement-title{display:block;color:#9cc8ff;font-size:clamp(15px,2vw,18px);line-height:1.35}
+.stars-4 .achievement-title{color:#d2b6ff}
+.stars-5 .achievement-title{color:#ffd47c}
+.achievement-description{margin-top:4px;color:var(--muted);font-size:14px;line-height:1.45}
 .profile-page :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .visit-record summary:hover{background:#c4f5820b}
+@media(max-width:680px){
+  [data-game=zaizai] .summary{grid-template-columns:minmax(0,1fr)}
+  .achievement-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 @media(max-width:540px){
   .profile-header{height:68px;padding-inline:14px}.profile-header .secondary-button{padding-inline:10px}
   .profile-layout{width:calc(100% - 24px);margin-top:15px}.profile-hero{min-height:164px}
   .profile-stat{gap:7px}.summary{gap:7px}.tile-icon{width:33px;height:33px;padding:7px}
+  .ladder-actions .profile-ladder-link{padding-inline:8px;font-size:12px}
   .panel-heading,.mode-control{flex-wrap:wrap;gap:6px}.mode-control{margin-left:auto}
   .mode-summary{gap:4px}.profile-login{flex-wrap:wrap}
 }

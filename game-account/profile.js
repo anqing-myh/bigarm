@@ -128,11 +128,11 @@ async function loadProfile() {
     $('mode').replaceChildren(...profile.modes.map(mode => Object.assign(make('option', mode.name), { value: mode.id })));
     renderMode();
     if (profile.game === 'zaizai') {
-      const earned = profile.achievements ?? [];
+      const earned = [...(profile.achievements ?? [])].sort((a, b) => b.stars - a.stars);
       $('achievement-count').textContent = '已完成 ' + earned.length + ' 项';
       $('achievement-list').replaceChildren(...earned.map(item => {
         const row = make('li', null, 'record earned-achievement stars-' + item.stars);
-        row.append(make('strong', item.title), make('span', '★'.repeat(item.stars), 'achievement-stars'));
+        row.append(make('strong', item.title, 'achievement-title'), make('p', item.description, 'achievement-description'));
         return row;
       }));
       $('achievement-list').hidden = !earned.length;

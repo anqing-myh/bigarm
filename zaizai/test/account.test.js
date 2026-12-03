@@ -243,6 +243,7 @@ test('ZAIZAI room ladder: cross-session seats, guest winner, profile agreement a
   assert.equal(summary.ladderRank, 1);
   assert.equal(summary.visits[0].ratingDelta, 20);
   assert.deepEqual(summary.achievements.map(a => a.id).sort(), ['first-move', 'move-charge']);
+  assert.equal(summary.achievements.find(a => a.id === 'move-charge').description, '第一次使用「仔」');
   const summaryRoute = '/auth/account-summary?userId=' + aUser;
   assert.equal((await req(summaryRoute, a)).status, 401);
   assert.deepEqual(await (await req(summaryRoute, { Authorization: 'Bearer ' + summaryToken })).json(),
