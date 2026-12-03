@@ -276,13 +276,6 @@ function choicePanel(room) {
   return `<section class="panel choice-panel"><h2>${title}</h2><p>${c.kind === 'discard' ? '每个方案均只弃置恢复上限所必要的装备。' : '从当前合法对象中选择一项，结算会继续。'}</p><div class="choice-options">${c.options.map(o => `<button class="choice-option" data-act="choice" data-id="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div></section>`;
 }
 function arsenal(room, me) {
-  const content = actionPanel(room, me);
-  const eligible = !room.isSpectator && me && !me.defeated && !me.left && ['selecting', 'reveal'].includes(room.phase) && !room.result?.finished;
-  if (!eligible || !room.ownAction && !room.premoveNotice) return content;
-  const queue = room.premoveQueue || [];
-  return `<div class="queued-controls">${content}<section class="panel premove-panel"><div class="premove-heading"><h2>预走队列</h2><button class="text-button" data-act="premove-clear" ${busy || !queue.length && !room.premoveNotice ? 'disabled' : ''}>清空预走</button></div><ol class="premove-queue" aria-label="预走队列">${queue.map(id => `<li>${esc(MOVES[id].name)}</li>`).join('')}</ol>${queue.length ? '' : '<p class="fine">队列为空</p>'}${room.ownAction ? `<div class="premove-buttons">${Object.values(MOVES).filter(m => m.type === 'basic').map(m => `<button class="secondary-button small" data-act="premove" data-id="${m.id}" ${busy ? 'disabled' : ''}>${esc(m.name)}</button>`).join('')}</div><p class="fine">点击追加，下一回合自动锁定队头。闪避连续限制仍生效。</p>` : ''}${room.premoveNotice ? `<p class="validation-error" role="status">${esc(room.premoveNotice)}</p>` : ''}</section></div>`;
-}
-function actionPanel(room, me) {
   if (room.isSpectator) return `<section class="panel spectator-panel"><h2>正在观战</h2><p>你不参加当前对局，可点击头像查看玩家状态。未亮招的选择仍然保密。</p>${room.phase === 'choice' ? `<p>等待 ${esc(nameOf(room.pending.playerId))} 完成回合选择。</p>` : ''}${['waiting', 'finished'].includes(room.phase) ? `<button class="primary-button" data-act="participate" ${room.players.filter(p => !p.left).length >= room.capacity ? 'disabled' : ''}>入座参加下一局</button><p class="fine">有空位时可入座，之后点击准备。</p>` : '<p class="fine">本局结束后，有空位即可入座参加下一局。</p>'}</section>`;
 
   if (room.phase === 'choice') return choicePanel(room);
@@ -504,10 +497,6 @@ document.addEventListener('click', event => {
   if (act === 'lock') {
     const m = MOVES[ui.move]; if (['single', 'dual', 'splash'].includes(m.target) && !ui.targets.length) return toast('请先点击头像选择目标。');
     return perform(() => api('/api/game/action', { round: room.round, move: m.id, target: ui.targets[0], targets: ui.targets, direction: ui.direction }));
-  }
-  if (act === 'premove' || act === 'premove-clear') {
-    for (const control of document.querySelectorAll('.premove-panel button')) control.disabled = true;
-    return perform(() => api('/api/game/premove', { gameNumber: room.gameNumber, round: room.round, ...(act === 'premove-clear' ? { clear: true } : { move: id }) }));
   }
   if (act === 'choice') return perform(() => api('/api/game/choice', { round: room.round, requestId: room.pending.id, answer: id }));
   if (act === 'invite') {

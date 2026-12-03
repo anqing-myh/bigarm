@@ -58,7 +58,6 @@ export function createServer(options = {}) {
       pending: room.phase === 'choice' ? isSpectator ? { kind: room.job.pending.kind, playerId: room.job.pending.playerId } : room.job.pending : null, deadline: room.deadline, history: room.history,
       lastMatch: room.lastMatch, gameNumber: room.gameNumber, leaderboard: Object.values(room.scores).sort((a, b) => b.wins - a.wins),
       result: room.result,
-      premoveQueue: self.premove?.moves || [], premoveNotice: self.premove?.notice || '',
     };
   }
   const lobby = () => [...rooms.values()].map(r => ({ id: r.id, name: r.name, capacity: r.capacity, count: active(r).length, spectators: r.spectators.length, phase: r.phase }));
@@ -85,7 +84,6 @@ export function createServer(options = {}) {
   function scoreMember(room, member) { room.scores[member.id] ||= { id: member.id, name: member.name, wins: 0, games: 0 }; }
   function lockResult(room, winnerId) {
     if (room.lastMatch?.gameNumber === room.gameNumber) return;
-    for (const session of sessions.values()) if (session.roomId === room.id) delete session.premove;
     room.lastMatch = { gameNumber: room.gameNumber, winnerId, winnerName: room.members.find(m => m.id === winnerId)?.name || null };
     for (const m of room.members) { scoreMember(room, m); room.scores[m.id].games++; if (m.id === winnerId) room.scores[m.id].wins++; }
     accounts.report(room.matchId, room.roster, winnerId, room.result.round, {
@@ -95,18 +93,6 @@ export function createServer(options = {}) {
   }
   function nextRound(room) {
     room.phase = 'selecting'; room.actions = {}; room.job = null; room.result = null;
-    for (const session of sessions.values()) {
-      if (session.roomId !== room.id || !session.premove?.moves.length) continue;
-      if (!actors(room).some(p => p.id === session.id)) { delete session.premove; continue; }
-      try {
-        room.actions[session.id] = { ...validateAction(room.match, session.id, { move: session.premove.moves[0] }), prequeued: true };
-        session.premove.moves.shift();
-      } catch (error) {
-        session.premove.moves = [];
-        session.premove.notice = `预走已停止：${error.message}请手动选招。`;
-      }
-    }
-    if (actors(room).every(p => room.actions[p.id])) { settle(room); return; }
     timer(room, selectionMs, () => {
       for (const p of room.match.players.filter(p => p.hp > 0)) room.actions[p.id] ||= { move: 'basicB', automatic: true };
       settle(room);
@@ -118,7 +104,6 @@ export function createServer(options = {}) {
     room.members = members.sort((a, b) => a.seat - b.seat);
     room.match = createMatch(members.map(m => createPlayer(m.id, m.name, m.seat)));
     room.gameNumber++; room.lastMatch = null;
-    for (const session of sessions.values()) if (session.roomId === room.id) delete session.premove;
     if (accounts.enabled) {
       room.matchId = randomUUID();
       room.roster = rosterFor(members, sessions);
@@ -147,7 +132,6 @@ export function createServer(options = {}) {
     room.match = room.job.state;
     // Network forfeits are applied at a round boundary, never inside the pure resolver.
     for (const m of room.members.filter(m => m.left)) { const p = room.match.players.find(p => p.id === m.id); if (p) p.hp = 0; }
-    for (const session of sessions.values()) if (session.roomId === room.id && !room.match.players.some(p => p.id === session.id && p.hp > 0)) delete session.premove;
     room.match.ongoing = room.match.ongoing.filter(e => ongoingTargetsRemain(room.match, e));
     const living = room.match.players.filter(p => p.hp > 0);
     const finished = living.length <= 1, winnerId = finished && living.length ? living[0].id : null;
@@ -162,7 +146,6 @@ export function createServer(options = {}) {
     });
   }
   function leave(session) {
-    delete session.premove;
     const room = rooms.get(session.roomId); session.roomId = null;
     if (!room) return;
     const watching = room.spectators.some(s => s.id === session.id);
@@ -272,19 +255,6 @@ export function createServer(options = {}) {
             if (body.round !== room.match.round) fail('回合已更新。'); if (room.actions[session.id]) fail('已经锁定行动。');
             room.actions[session.id] = validateAction(room.match, session.id, body);
             if (actors(room).every(p => room.actions[p.id])) settle(room); break;
-          }
-          case '/api/game/premove': {
-            if (!room || !playing(room) || room.result?.finished) fail('当前不能安排预走。');
-            if (!actors(room).some(p => p.id === session.id)) fail('只有存活参赛玩家可以安排预走。');
-            if (body.gameNumber !== room.gameNumber) fail('对局已更新。');
-            if (body.clear === true) { session.premove = { moves: [], notice: '' }; break; }
-            const round = room.phase === 'reveal' ? room.result.round : room.match.round;
-            if (body.round !== round) fail('回合已更新，请重试。');
-            if (!room.actions[session.id]) fail('请先锁定本回合招式。');
-            if (MOVES[body.move]?.type !== 'basic') fail('预走只能选择基础资源。');
-            session.premove ||= { moves: [], notice: '' };
-            session.premove.moves.push(body.move); session.premove.notice = '';
-            break;
           }
           case '/api/game/choice': {
             if (room?.spectators.some(s => s.id === session.id)) fail('观众不能参与回合选择。');

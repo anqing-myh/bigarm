@@ -28,53 +28,6 @@ async function fixture(t, options = {}) {
   }
   return { api, session, state, wait, room, base };
 }
-
-test('premove queues are private, basic-only, persistent, FIFO and cancellable', async t => {
-  const f = await fixture(t), { a, b, id } = await f.room(), watcher = await f.session('预走观众');
-  await f.api('/api/rooms/join', { roomId: id }, watcher.token);
-  const queue = (move, token = a.token, extra = {}) => f.api('/api/game/premove', { gameNumber: 1, round: 1, move, ...extra }, token);
-  await f.api('/api/game/premove', { gameNumber: 1, round: 1, move: 'basicB' }, a.token, 400);
-  await f.api('/api/game/action', { round: 1, move: 'basicB' }, a.token);
-  await f.api('/api/game/premove', { gameNumber: 1, round: 1, move: 'punch' }, a.token, 400);
-  await f.api('/api/game/premove', { gameNumber: 1, round: 1, move: 'basicB' }, watcher.token, 400);
-  await f.api('/api/game/premove', { gameNumber: 0, round: 1, move: 'basicB' }, a.token, 400);
-  await queue('basicF'); await queue('basicY');
-  assert.deepEqual((await f.state(a.token)).room.premoveQueue, ['basicF', 'basicY']);
-  for (const token of [b.token, watcher.token]) {
-    const view = (await f.state(token)).room;
-    assert.deepEqual(view.premoveQueue, []); assert.ok(view.players.every(p => !('premove' in p)));
-  }
-  await f.api('/api/session', { token: a.token });
-  assert.deepEqual((await f.state(a.token)).room.premoveQueue, ['basicF', 'basicY']);
-  await f.api('/api/game/action', { round: 1, move: 'basicB' }, b.token);
-  let s = await f.wait(a.token, s => s.room.round === 2 && s.room.phase === 'selecting');
-  assert.equal(s.room.ownAction.move, 'basicF'); assert.deepEqual(s.room.premoveQueue, ['basicY']);
-  await f.api('/api/game/premove', { gameNumber: 1, clear: true }, a.token);
-  assert.equal((await f.state(a.token)).room.ownAction.move, 'basicF', 'clear affects future actions');
-  await f.api('/api/game/action', { round: 2, move: 'basicB' }, b.token);
-  s = await f.wait(a.token, s => s.room.round === 3 && s.room.phase === 'selecting');
-  assert.equal(s.room.ownAction, null); assert.deepEqual(s.room.premoveQueue, []);
-  await f.api('/api/game/action', { round: 3, move: 'basicB' }, a.token);
-  await f.api('/api/game/premove', { gameNumber: 1, round: 3, move: 'basicZ' }, a.token);
-  await f.api('/api/rooms/leave', {}, a.token);
-  assert.deepEqual((await f.state(b.token)).room.premoveQueue, []);
-});
-
-test('both players can auto-lock repeatedly; an illegal dodge head clears remaining premoves', async t => {
-  const f = await fixture(t, { revealMs: 200 }), { a, b } = await f.room();
-  await f.api('/api/game/action', { round: 1, move: 'basicC' }, a.token);
-  for (const move of ['basicC', 'basicB']) await f.api('/api/game/premove', { gameNumber: 1, round: 1, move }, a.token);
-  await f.api('/api/game/action', { round: 1, move: 'basicB' }, b.token);
-  let s = await f.wait(a.token, s => s.room.round === 2 && s.room.phase === 'selecting');
-  assert.equal(s.room.ownAction, null); assert.deepEqual(s.room.premoveQueue, []); assert.match(s.room.premoveNotice, /超闪不能连续/);
-  await f.api('/api/game/action', { round: 2, move: 'basicB' }, a.token);
-  for (const move of ['basicF', 'basicY']) await f.api('/api/game/premove', { gameNumber: 1, round: 2, move }, a.token);
-  await f.api('/api/game/action', { round: 2, move: 'basicB' }, b.token);
-  for (const move of ['basicZ', 'basicB']) await f.api('/api/game/premove', { gameNumber: 1, round: 2, move }, b.token);
-  s = await f.wait(a.token, s => s.room.round === 5 && s.room.phase === 'selecting');
-  assert.equal(s.room.ownAction, null); assert.deepEqual(s.room.premoveQueue, []);
-  assert.deepEqual(s.room.history.slice(0, 2).map(h => h.actions[a.self.id].move), ['basicY', 'basicF']);
-});
 test('HTTP identity, capacity, origin, static allowlist and shared pure module', async t => {
   const f = await fixture(t);
   assert.equal((await f.api('/api/health')).game, 'bigarm');
