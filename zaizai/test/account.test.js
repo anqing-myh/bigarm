@@ -100,6 +100,27 @@ test('ladder stats migrate old rows without changing win totals or counting unkn
   } finally { store?.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
+test('achievement timestamps survive repeat unlocks, reopening, and migration from an undated table', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'zaizai-achievement-dates-'));
+  let store;
+  try {
+    const legacy = new DatabaseSync(path.join(dir, 'profiles.sqlite'));
+    try {
+      legacy.exec("CREATE TABLE achievements (user_id TEXT, achievement_id TEXT, PRIMARY KEY (user_id, achievement_id)); " +
+        "INSERT INTO achievements VALUES ('a', 'first-move')");
+    } finally { legacy.close(); }
+    const firstAt = Date.parse('2026-12-03T10:15:42+08:00');
+    store = createProfileStore(dir, 'zaizai');
+    assert.deepEqual(store.recordAchievementRound('a', 'match', 1, 'charge', 0, firstAt), ['move-charge']);
+    assert.deepEqual(store.recordAchievementRound('a', 'match', 2, 'charge', 0, firstAt + 60_000), []);
+    store.close();
+    store = null;
+    store = createProfileStore(dir, 'zaizai');
+    assert.deepEqual(store.earned('a').map(({ id, unlockedAt }) => [id, unlockedAt]),
+      [['first-move', null], ['move-charge', firstAt]]);
+  } finally { store?.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
 test('ZAIZAI room ladder: cross-session seats, guest winner, profile agreement and unavailable snapshots', async t => {
   const outbox = await mkdtemp(path.join(tmpdir(), 'zaizai-elo-'));
   const origin = 'https://identity.example.test';

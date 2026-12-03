@@ -71,9 +71,10 @@
 .achievement-list{width:100%;grid-template-columns:repeat(4,minmax(0,1fr))}
 .earned-achievement{padding:12px 14px}
 .achievement-title{display:block;color:#9cc8ff;font-size:clamp(15px,2vw,18px);line-height:1.35}
-.stars-4 .achievement-title{color:#d2b6ff}
-.stars-5 .achievement-title{color:#ffd47c}
+.stars-4 .achievement-title{color:#ffd47c}
+.stars-5 .achievement-title{color:#ff9292}
 .achievement-description{margin-top:4px;color:var(--muted);font-size:14px;line-height:1.45}
+.achievement-date{display:block;margin-top:5px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 .profile-page :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .visit-record summary:hover{background:#c4f5820b}
 @media(max-width:680px){

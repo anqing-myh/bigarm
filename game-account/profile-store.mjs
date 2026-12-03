@@ -43,6 +43,10 @@ export function createProfileStore(directory, gameId) {
   const resultColumns = new Set(db.prepare('PRAGMA table_info(match_results)').all().map(column => column.name));
   if (!resultColumns.has('rating_delta')) db.exec('ALTER TABLE match_results ADD COLUMN rating_delta INTEGER NOT NULL DEFAULT 0');
   if (!resultColumns.has('ladder_scored')) db.exec('ALTER TABLE match_results ADD COLUMN ladder_scored INTEGER');
+  const achievementColumns = db.prepare('PRAGMA table_info(achievements)').all();
+  if (!achievementColumns.some(column => column.name === 'unlocked_at')) {
+    db.exec('ALTER TABLE achievements ADD COLUMN unlocked_at INTEGER');
+  }
   const markDay = db.prepare('INSERT OR IGNORE INTO login_days VALUES (?, ?)');
   const countDays = db.prepare('SELECT COUNT(*) AS count FROM login_days WHERE user_id = ?');
   const enter = db.prepare('INSERT INTO room_visits (id,user_id,room_id,room_name,entered_at) VALUES (?,?,?,?,?)');
@@ -62,7 +66,7 @@ export function createProfileStore(directory, gameId) {
       SELECT 1 FROM match_results scored WHERE scored.mode = r.mode AND scored.match_id = r.match_id
         AND scored.rating_delta <> 0
     )))`);
-  const earn = db.prepare('INSERT OR IGNORE INTO achievements VALUES (?, ?, ?)');
+  const earn = db.prepare('INSERT OR IGNORE INTO achievements (user_id, achievement_id, unlocked_at) VALUES (?, ?, ?)');
   const earned = db.prepare('SELECT achievement_id AS id, unlocked_at AS unlockedAt FROM achievements WHERE user_id = ? ORDER BY unlocked_at, rowid');
   const insertRound = db.prepare('INSERT OR IGNORE INTO achievement_rounds VALUES (?, ?, ?, ?)');
   const killCount = db.prepare('SELECT COALESCE(SUM(kills),0) AS count FROM achievement_rounds WHERE user_id = ?');

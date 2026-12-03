@@ -6,6 +6,11 @@ const make = (tag, text, cls) => {
   return node;
 };
 const time = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short' });
+const achievementTime = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: 'long', day: 'numeric',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+});
+const legacyAchievementTime = Date.parse('2026-12-02T12:00:00+08:00');
 const labels = { win: '胜利', loss: '失败', draw: '平局' };
 let profile;
 
@@ -13,6 +18,14 @@ function ladderDelta(delta) {
   const value = Number.isInteger(delta) ? delta : 0;
   return make('span', '天梯 ' + (value > 0 ? '+' + value : value < 0 ? '−' + -value : '±0'),
     'elo-delta' + (value > 0 ? ' win' : value < 0 ? ' loss' : ' muted'));
+}
+
+function achievementDate(unlockedAt) {
+  let date = new Date(Number.isSafeInteger(unlockedAt) && unlockedAt > 0 ? unlockedAt : legacyAchievementTime);
+  if (!Number.isFinite(date.getTime())) date = new Date(legacyAchievementTime);
+  const stamp = make('time', achievementTime.format(date), 'achievement-date');
+  stamp.dateTime = date.toISOString();
+  return stamp;
 }
 
 async function request(path, init) {
@@ -132,7 +145,8 @@ async function loadProfile() {
       $('achievement-count').textContent = '已完成 ' + earned.length + ' 项';
       $('achievement-list').replaceChildren(...earned.map(item => {
         const row = make('li', null, 'record earned-achievement stars-' + item.stars);
-        row.append(make('strong', item.title, 'achievement-title'), make('p', item.description, 'achievement-description'));
+        row.append(make('strong', item.title, 'achievement-title'), make('p', item.description, 'achievement-description'),
+          achievementDate(item.unlockedAt));
         return row;
       }));
       $('achievement-list').hidden = !earned.length;

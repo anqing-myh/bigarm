@@ -14,7 +14,7 @@ try {
   for (const [game, createServer] of Object.entries({ zaizai, bigarm })) {
     const server = createServer({ account: { env: {} } }).listen(0, '127.0.0.1');
     await once(server, 'listening');
-    const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
+    const context = await browser.newContext({ viewport: { width: 360, height: 800 }, timezoneId: 'UTC' });
     let signedIn = false;
     const self = { id: 'account-id', name: '账号玩家' };
     const snapshot = () => ({ self, rooms: [], room: null, serverTime: Date.now(), revision: 0 });
@@ -32,8 +32,8 @@ try {
       const match = { roomName: '测试房', gameNumber: 1, rounds: 2, outcome: 'win', endedAt: Date.now(), ratingDelta: 16 };
       const achievements = [
         { id: 'first-move', title: 'hello world', description: '第一次手动出招', stars: 3 },
-        { id: 'eight-players', title: '八仙过海', description: '完成一场八人对局', stars: 5 },
-        { id: 'kills-10', title: '战斗高手（II）', description: '累计击杀 10 名玩家', stars: 4 },
+        { id: 'eight-players', title: '八仙过海', description: '完成一场八人对局', stars: 5, unlockedAt: Date.parse('2026-12-06T18:07:49Z') },
+        { id: 'kills-10', title: '战斗高手（II）', description: '累计击杀 10 名玩家', stars: 4, unlockedAt: null },
         { id: 'move-charge', title: '欢迎来到仔仔！', description: '第一次使用「仔」', stars: 3 },
         { id: 'wins-1', title: '我们是冠军！（I）', description: '第一次赢得对局', stars: 3 }
       ];
@@ -140,8 +140,10 @@ try {
         const titles = page.locator('.achievement-title');
         assert.deepEqual(await titles.allTextContents(), ['八仙过海', '战斗高手（II）', 'hello world', '欢迎来到仔仔！', '我们是冠军！（I）']);
         assert.deepEqual(await titles.evaluateAll(els => els.slice(0, 3).map(el => getComputedStyle(el).color)),
-          ['rgb(255, 212, 124)', 'rgb(210, 182, 255)', 'rgb(156, 200, 255)']);
+          ['rgb(255, 146, 146)', 'rgb(255, 212, 124)', 'rgb(156, 200, 255)']);
         assert.equal(await page.locator('.achievement-description').first().textContent(), '完成一场八人对局');
+        assert.deepEqual((await page.locator('.achievement-date').allTextContents()).slice(0, 3),
+          ['2026年12月7日 02:07', '2026年12月2日 12:00', '2026年12月2日 12:00']);
         assert.doesNotMatch(await page.locator('#achievement-list').textContent(), /★/);
         await page.setViewportSize({ width: 1440, height: 900 });
         await checkProfileLayout(4);
